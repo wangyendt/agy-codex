@@ -4,6 +4,7 @@ import { existsSync, readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { apply, block, end, legacySpan, paths, planSetup, planUninstall, rulesStatus, start } from '../src/rules.js';
+import { agents as routing } from '../src/templates.js';
 import { fixture, put } from './fixture.js';
 
 const read = (file: string) => readFileSync(file, 'utf8');
@@ -11,6 +12,27 @@ const previousStart = '<!-- agy-c:start -->';
 const previousEnd = '<!-- agy-c:end -->';
 const protocolBlock = [start, '# Old delegation protocol', end, ''].join('\n');
 const bundled = readFileSync(new URL('../skills/agy-codex/SKILL.md', import.meta.url), 'utf8');
+
+test('always-on routing stays compact and separates execution loops from first-hand decisions', () => {
+  const lines = routing.split('\n').length;
+  assert.ok(lines >= 22 && lines <= 28, `routing has ${lines} lines`);
+  assert.ok(Buffer.byteLength(routing) <= 1600, 'routing exceeds the 1.6 KB budget');
+  assert.match(routing, /Offload execution upfront via `agy-codex run`/);
+  assert.match(routing, /4\+ shell commands.*Delegate the whole loop/);
+  assert.match(routing, /Never use `invoke_subagent\(self\)` or AGY coding subagents/);
+  assert.match(routing, /`file:line` pointers[^\n]*\n2\. Read the 2–4 pivotal spots in AGY before deciding/);
+  assert.match(routing, /`codex-task image`/);
+  assert.match(routing, /`agy-codex doctor` or `agy-codex upgrade` on demand, never at session startup/);
+});
+
+test('bundled skill routes operational loops by tier and resumes after first-hand verification', () => {
+  assert.match(bundled, /^## Preserve AGY insight while cutting quota burn$/m);
+  assert.match(bundled, /Gather \(Codex\)[^\n]*`file:line`[^\n]*\n2\. .*Decide \(AGY\)[^\n]*2–4[^\n]*first-hand/);
+  assert.match(bundled, /Resume the Codex thread with only the delta/);
+  assert.match(bundled, /^\| \*\*T1 [^\n]*ADB\/device installs[^\n]*--model gpt-6\.2-sol --reasoning medium --fast/m);
+  assert.match(bundled, /^\| \*\*T2 [^\n]*log forensics[^\n]*SSH[^\n]*--model gpt-6\.2-sol --reasoning high --fast[^\n]*`--no-fast`[^\n]*background training/m);
+  assert.match(bundled, /^\| \*\*T3 [^\n]*Video\/audio\/sensor[^\n]*--model gpt-6\.3-astra --reasoning medium --no-fast[^\n]*`high`/m);
+});
 
 test('managed blocks update idempotently and uninstall preserves surrounding CRLF text', (t) => {
   const geminiHome = fixture(t);
@@ -22,9 +44,9 @@ test('managed blocks update idempotently and uninstall preserves surrounding CRL
   const options = { geminiHome, syncGeminiCli: true };
   assert.equal(apply(planSetup(options), false).files.length, 3);
   assert.equal(apply(planSetup(options), false).files.length, 0);
-  assert.ok(read(agents).startsWith(before + start + '\r\n'));
-  assert.ok(read(agents).endsWith(end + '\r\n' + after));
-  assert.ok(!read(agents).includes('stale routing'));
+  const managed = [start, routing.replace(/\n/g, '\r\n'), end, ''].join('\r\n');
+  assert.equal(read(agents), before + managed + after);
+  assert.equal(read(gemini), 'Gemini CLI only\r\n' + managed);
   assert.match(read(agents), /~\/\.gemini\/config\/skills\/agy-codex\/SKILL\.md/);
   assert.ok(!read(agents).includes('codex-delegation-protocol.md'));
   assert.ok(block(read(agents)));

@@ -2,7 +2,7 @@
 
 [English](README_EN.md) · [MIT 许可证](LICENSE)
 
-用 Antigravity 做规划、设计和写作，把编码、调试、测试和审查交给 Codex。`agy-codex` 安装精简的分工规则与配套技能，并为每个工作区保存可继续的 Codex 会话。文生图和图生图优先交给 `codex-task image`。工具不安装启动钩子，也不新建后台服务。
+Antigravity（AGY）负责架构、算法与产品设计、规划、实验分析与权衡，以及写作和综合判断，并直接查阅关键证据。Codex 负责实现、调试、测试、审查和多步运维。`agy-codex` 安装精简的分工规则与配套技能，并为每个工作区保存可恢复的 Codex 会话。文生图和图生图优先交给 `codex-task image`。工具不安装启动钩子，也不新建后台服务。
 
 ## 快速开始
 
@@ -20,6 +20,10 @@ npm 首次发布前，可克隆仓库并在仓库中依次运行 `npm ci`、`npm
 
 ## 交接任务
 
+构建、打包部署、ADB/设备安装与刷机、远程 SSH/GPU 训练评估与监控、批量排查代码或日志，都从一开始交给 `agy-codex run`。预计要执行至少 4 条 shell 命令、反复重试修复、扫描超过 5 个文件或处理大日志时，交接整个流程，不要逐条委派。不要用 `invoke_subagent(self)` 或 AGY 编码子代理绕过 Codex；AGY 子代理仅用于 `browser` 或轻量文档/网页 `research`。
+
+排查问题或分析实验时，先让 Codex 收集证据，返回带 `file:line` 的简报、关键指标表或短摘录。AGY 再亲自查看最关键的 2–4 处源码、差异片段或指标表，作出判断后恢复同一 Codex 会话执行下一轮，只传增量要求。详见[保留 AGY 一手判断的流程](skills/agy-codex/SKILL.md#preserve-agy-insight-while-cutting-quota-burn)。
+
 用简短的 UTF-8 交接文件记录计划路径、相关文件和验收命令。若不想让 Git 跟踪状态和报告，请将它们放到工作区外。
 
 ```sh
@@ -34,7 +38,13 @@ agy-codex run --cwd . --review --uncommitted
 
 ### 模型、推理强度与速度
 
-[配套技能](skills/agy-codex/SKILL.md#model-reasoning-effort--fast-mode-selection-matrix)为委派任务提供默认组合：简单任务用 `gpt-6.2-sol` / medium / Fast，常规任务用 `gpt-6.2-sol` / high / Fast，复杂任务用 `gpt-6.3-astra` / medium / 不开 Fast。无人值守或需要多次调用工具的任务建议关闭 Fast。以用户指定值为准；推荐模型不可用时，省略 `--model` 以沿用 Codex 配置。
+[配套技能](skills/agy-codex/SKILL.md#model-reasoning-effort--fast-mode-selection-matrix)为委派任务提供默认组合：
+
+- **T1**：例行构建/打包、ADB 安装、简短状态或日志检查：`gpt-6.2-sol` / `medium` / `--fast`。
+- **T2**：多步日志排查、演示或设备故障、远程 SSH/GPU 训练与评估：`gpt-6.2-sol` / `high` / `--fast`。无人值守或长时间任务（如后台训练、评估和日志监控）用 `--no-fast`。
+- **T3**：深度推理、3D/SLAM、ML/DL 架构与训练方案优化、复杂根因诊断：`gpt-6.3-astra` / `medium` 或 `high` / `--no-fast`。
+
+以用户指定值为准；推荐模型不可用时，省略 `--model` 以沿用 Codex 配置。
 
 视频、音频/语音和同步传感器与媒体分析归入 [T3 多模态流程](skills/agy-codex/SKILL.md#multimodal-video-audio-and-sensor-analysis)。
 
@@ -47,6 +57,8 @@ agy-codex run --brief handoff.md --service-tier flex
 `--fast` 设置 `service_tier="priority"`；`--no-fast` 设置 `"default"`，即使 Codex 配置已开启 Fast 也会覆盖。三个速度参数都不传时，沿用 Codex 配置。`--service-tier TIER` 需单独使用；具体档位取决于 CLI、服务提供方和模型。在 Codex CLI 0.177.4 上用本地回环验证：`fast` 是 `priority` 的兼容别名，`default` 会关闭优先档，`flex` 会原样传递。未调用线上模型验证档位可用性。
 
 ## 配置和升级
+
+`doctor` 和 `upgrade` 按需运行，不在会话启动时执行。
 
 | 命令 | 用途 |
 | --- | --- |

@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [MIT License](LICENSE)
 
-Antigravity handles planning, design, and writing; Codex handles implementation, debugging, tests, and review. `agy-codex` installs compact routing rules and a companion skill and gives each workspace a repeatable Codex handoff. Image generation and editing route to `codex-task image` when available. No startup hooks or background services are installed.
+Antigravity (AGY) owns architecture, algorithm and product design, planning, experiment analysis and trade-offs, and writing and synthesis. It reads decisive evidence first-hand. Codex handles implementation, debugging, tests, review, and multi-step operations. `agy-codex` installs compact routing rules and a companion skill and gives each workspace a resumable Codex handoff. Image generation and editing route to `codex-task image` when available. No startup hooks or background services are installed.
 
 ## Quick start
 
@@ -20,6 +20,10 @@ Before the first npm release, clone this repository and run `npm ci`, `npm run b
 
 ## Delegate a task
 
+Use `agy-codex run` upfront for builds, packaging/deployment, ADB/device installs and flashing, remote SSH/GPU training and evals, monitoring, and broad code or log sweeps. If you expect four or more shell commands, retry/fix cycles, a sweep of more than five files, or large logs, delegate the whole loop rather than one command at a time. Don't use `invoke_subagent(self)` or AGY coding subagents to bypass Codex; reserve AGY subagents for `browser` or lightweight doc/web `research`.
+
+For investigations or experiments, have Codex gather the evidence and return a short brief with `file:line` pointers, key metric tables, or excerpts. AGY reads the 2–4 pivotal source locations, diff hunks, or tables first-hand and decides what to do. Then resume the Codex thread with just the delta. See the [insight-preserving workflow](skills/agy-codex/SKILL.md#preserve-agy-insight-while-cutting-quota-burn).
+
 Put your plan, pointers, and checks in a short UTF-8 handoff brief. Keep state and reports outside the worktree if you do not want Git to track them.
 
 ```sh
@@ -34,7 +38,13 @@ A prompt may come from an argument, `--brief`, or piped stdin; supplied inputs a
 
 ### Model, reasoning, and speed
 
-For delegated tasks, the [companion skill](skills/agy-codex/SKILL.md#model-reasoning-effort--fast-mode-selection-matrix) maps simple jobs to `gpt-6.2-sol` / medium / Fast, standard jobs to `gpt-6.2-sol` / high / Fast, and deep work to `gpt-6.3-astra` / medium / no Fast. Use no Fast for unattended or tool-heavy work. User overrides take precedence; omit `--model` to inherit the configured model if a recommended model is unavailable.
+The [companion skill](skills/agy-codex/SKILL.md#model-reasoning-effort--fast-mode-selection-matrix) supplies these defaults for delegated work:
+
+- **T1:** Routine builds/packaging, ADB installs, and quick status/log checks: `gpt-6.2-sol` / `medium` / `--fast`.
+- **T2:** Multi-step log forensics, demo/device troubleshooting, and remote SSH/GPU training and evals: `gpt-6.2-sol` / `high` / `--fast`. Use `--no-fast` for unattended or long loops, including background training, evals, and log monitoring.
+- **T3:** Deep reasoning, 3D/SLAM, ML/DL architecture and training-recipe optimization, and complex root-cause diagnosis: `gpt-6.3-astra` / `medium` or `high` / `--no-fast`.
+
+User overrides take precedence; omit `--model` to inherit the configured model if a recommended model is unavailable.
 
 Video, audio/speech, and synchronized sensor and media analysis follow the [T3 multimodal workflow](skills/agy-codex/SKILL.md#multimodal-video-audio-and-sensor-analysis).
 
@@ -47,6 +57,8 @@ agy-codex run --brief handoff.md --service-tier flex
 `--fast` sets Codex `service_tier="priority"`; `--no-fast` sets `"default"` even if the config enables Fast. Without either flag or `--service-tier`, no tier override is sent. Use `--service-tier TIER` on its own; support for a tier depends on the CLI, provider, and model. A local loopback test with Codex CLI 0.177.4 confirmed that `fast` is a compatibility alias for `priority`, `default` clears priority, and `flex` passes through. It did not test live service availability.
 
 ## Manage configuration and updates
+
+Run `doctor` and `upgrade` on demand, never at session startup.
 
 | Command | What it does |
 | --- | --- |
