@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { apply, block, end, legacySpan, paths, planSetup, planUninstall, rulesStatus, start } from '../src/rules.js';
@@ -9,10 +9,12 @@ import { fixture, put } from './fixture.js';
 const read = (file: string) => readFileSync(file, 'utf8');
 const previousStart = '<!-- agy-c:start -->';
 const previousEnd = '<!-- agy-c:end -->';
+const protocolBlock = [start, '# Old delegation protocol', end, ''].join('\n');
+const bundled = readFileSync(new URL('../skills/agy-codex/SKILL.md', import.meta.url), 'utf8');
 
 test('managed blocks update idempotently and uninstall preserves surrounding CRLF text', (t) => {
   const geminiHome = fixture(t);
-  const { agents, protocol, gemini } = paths(geminiHome);
+  const { agents, protocol, gemini, skill } = paths(geminiHome);
   const before = 'Public note\r\n\r\n';
   const after = '\r\nA separate custom section.\r\n';
   put(agents, before + start + '\r\nstale routing\r\n' + end + '\r\n' + after);
@@ -23,52 +25,78 @@ test('managed blocks update idempotently and uninstall preserves surrounding CRL
   assert.ok(read(agents).startsWith(before + start + '\r\n'));
   assert.ok(read(agents).endsWith(end + '\r\n' + after));
   assert.ok(!read(agents).includes('stale routing'));
-  assert.match(read(protocol), /^---\ntrigger: model_decision\n/);
-  assert.equal(rulesStatus(geminiHome).agents.status, 'managed');
-  assert.equal(rulesStatus(geminiHome).protocol.status, 'managed');
+  assert.match(read(agents), /~\/\.gemini\/config\/skills\/agy-codex\/SKILL\.md/);
+  assert.ok(!read(agents).includes('codex-delegation-protocol.md'));
+  assert.ok(block(read(agents)));
+  assert.equal(existsSync(protocol), false);
+  assert.ok(read(skill).startsWith(bundled));
+  assert.deepEqual(rulesStatus(geminiHome), {
+    agents: { path: agents, status: 'managed' }, skill: { path: skill, status: 'managed' },
+  });
   assert.equal(apply(planUninstall(options), false).files.length, 3);
   assert.equal(read(agents), before + after);
   assert.equal(read(gemini), 'Gemini CLI only\r\n');
+  assert.equal(existsSync(skill), false);
   assert.equal(existsSync(protocol), false);
   assert.equal(planUninstall(options).changes.length, 0);
 });
 
-test('protocol uninstall removes the block but keeps user content and frontmatter edits', (t) => {
+test('setup removes marked protocols with only whitespace or frontmatter left', (t) => {
   const geminiHome = fixture(t);
-  const path = paths(geminiHome).protocol;
-  apply(planSetup({ geminiHome }), false);
-  const after = read(path).replace('trigger: model_decision', 'trigger: always_on') + '\nCustom policy remains.\n';
-  writeFileSync(path, after);
-  apply(planSetup({ geminiHome }), false);
-  assert.equal(read(path), after);
-  apply(planUninstall({ geminiHome }), false);
-  assert.match(read(path), /trigger: always_on/);
-  assert.match(read(path), /Custom policy remains/);
-  assert.equal(block(read(path)), undefined);
+  const { protocol } = paths(geminiHome);
+  for (const header of ['\n', '\uFEFF---\r\ntrigger: always_on\r\n---\r\n\r\n']) {
+    const original = header + protocolBlock + '\n';
+    put(protocol, original);
+    assert.equal(rulesStatus(geminiHome).protocol?.status, 'managed');
+    const preview = apply(planSetup({ geminiHome }), true);
+    assert.deepEqual(preview.files.find(({ path }) => path === protocol), { path: protocol, action: 'remove', migrated: true });
+    assert.equal(read(protocol), original);
+    apply(planSetup({ geminiHome }), false);
+    assert.equal(existsSync(protocol), false);
+    assert.equal(rulesStatus(geminiHome).protocol, undefined);
+  }
 });
 
-test('setup migrates previous markers in place without duplicating blocks or changing user content', (t) => {
+test('setup and uninstall strip only legacy protocol blocks when custom text remains', (t) => {
   const geminiHome = fixture(t);
-  const { agents, protocol } = paths(geminiHome);
+  const { protocol } = paths(geminiHome);
+  const before = '---\r\ntrigger: always_on\r\n---\r\n\r\nPersonal intro.\r\n';
+  const after = '\r\nCustom policy remains.\r\n';
+  for (const [plan, markers] of [
+    [planSetup, [previousStart, previousEnd]], [planUninstall, [start, end]],
+  ] as const) {
+    put(protocol, before + [markers[0], 'Old guidance', markers[1], ''].join('\r\n') + after);
+    apply(plan({ geminiHome }), false);
+    assert.equal(read(protocol), before + after);
+    assert.equal(rulesStatus(geminiHome).protocol?.status, 'unmanaged');
+  }
+});
+
+test('uninstall removes a leftover managed-only legacy rule without prior setup', (t) => {
+  const geminiHome = fixture(t);
+  const { protocol } = paths(geminiHome);
+  put(protocol, '---\ntrigger: model_decision\n---\n\n' + protocolBlock);
+  assert.deepEqual(apply(planUninstall({ geminiHome }), false).files, [{ path: protocol, action: 'remove' }]);
+  assert.equal(existsSync(protocol), false);
+});
+
+test('setup migrates previous AGENTS markers in place without duplicating blocks', (t) => {
+  const geminiHome = fixture(t);
+  const { agents } = paths(geminiHome);
   const oldBlock = [previousStart, 'Prefer `agy-c run`.', previousEnd, ''].join('\r\n');
-  const header = '---\r\ntrigger: always_on\r\n---\r\n\r\n';
+  const before = 'Personal note.\r\n';
   const after = '\r\nPersonal policy.\r\n';
-  put(agents, 'Personal note.\r\n' + oldBlock + after);
-  put(protocol, header + oldBlock + after);
+  put(agents, before + oldBlock + after);
 
   const report = apply(planSetup({ geminiHome }), false);
   assert.deepEqual(report.warnings, []);
-  assert.deepEqual(report.files, [agents, protocol].map((path) => ({ path, action: 'write', migrated: true })));
-  assert.ok(read(agents).startsWith('Personal note.\r\n' + start + '\r\n'));
-  assert.ok(read(protocol).startsWith(header + start + '\r\n'));
-  for (const path of [agents, protocol]) {
-    const text = read(path);
-    assert.ok(text.endsWith(end + '\r\n' + after));
-    assert.equal(text.split(start).length, 2);
-    assert.equal(text.split(end).length, 2);
-    assert.ok(!text.includes(previousStart) && !text.includes(previousEnd));
-    assert.ok(text.includes('`agy-codex run`'));
-  }
+  assert.deepEqual(report.files.find(({ path }) => path === agents), { path: agents, action: 'write', migrated: true });
+  const text = read(agents);
+  assert.ok(text.startsWith(before + start + '\r\n'));
+  assert.ok(text.endsWith(end + '\r\n' + after));
+  assert.equal(text.split(start).length, 2);
+  assert.equal(text.split(end).length, 2);
+  assert.ok(!text.includes(previousStart) && !text.includes(previousEnd));
   assert.equal(planSetup({ geminiHome }).changes.length, 0);
 });
 
@@ -80,7 +108,8 @@ test('keeps unmarked third-party rules and customized legacy-looking AGENTS cont
   put(p.agents, agents);
   put(p.protocol, protocol);
   assert.equal(apply(planSetup({ geminiHome }), false).warnings.length, 2);
-  assert.equal(planUninstall({ geminiHome }).changes.length, 0);
+  assert.equal(rulesStatus(geminiHome).protocol?.status, 'unmanaged');
+  assert.deepEqual(apply(planUninstall({ geminiHome }), false).files, [{ path: p.skill, action: 'remove' }]);
   assert.equal(read(p.agents), agents);
   assert.equal(read(p.protocol), protocol);
 });
@@ -119,17 +148,56 @@ test('managed files are never written through symlinks', { skip: process.platfor
   assert.equal(read(other), 'untouched');
 });
 
-test('skill is synced only if different, and can be skipped', (t) => {
+test('only the optional CodexTask skill can be skipped; uninstall never removes it', (t) => {
+  const geminiHome = fixture(t);
+  const { skill, taskSkill } = paths(geminiHome);
+  const source = put(join(geminiHome, 'package', 'SKILL.md'), '# New skill\n');
+  put(taskSkill, '# Old skill\n');
+  const plan = planSetup({ geminiHome }, source);
+  assert.ok(apply(plan, true).files.some(({ path }) => path === taskSkill));
+  assert.equal(existsSync(skill), false);
+  assert.equal(read(taskSkill), '# Old skill\n');
+  apply(planSetup({ geminiHome, syncSkill: false }, source), false);
+  assert.ok(read(skill).startsWith(bundled));
+  assert.equal(read(taskSkill), '# Old skill\n');
+  apply(planSetup({ geminiHome }, source), false);
+  assert.equal(read(taskSkill), '# New skill\n');
+  assert.equal(planSetup({ geminiHome }, source).changes.length, 0);
+  apply(planUninstall({ geminiHome }), false);
+  assert.equal(existsSync(skill), false);
+  assert.equal(read(taskSkill), '# New skill\n');
+});
+
+test('preserves edited managed and unmarked companion skills through setup and uninstall', (t) => {
   const geminiHome = fixture(t);
   const { skill } = paths(geminiHome);
-  const source = put(join(geminiHome, 'package', 'SKILL.md'), '# New skill\n');
-  put(skill, '# Old skill\n');
-  const plan = planSetup({ geminiHome }, source);
-  assert.deepEqual(apply(plan, true).files.map(({ path }) => path).includes(skill), true);
-  assert.equal(read(skill), '# Old skill\n');
-  apply(planSetup({ geminiHome, syncSkill: false }, source), false);
-  assert.equal(read(skill), '# Old skill\n');
-  apply(planSetup({ geminiHome }, source), false);
-  assert.equal(read(skill), '# New skill\n');
-  assert.equal(planSetup({ geminiHome }, source).changes.length, 0);
+  apply(planSetup({ geminiHome }), false);
+  const installed = read(skill);
+  for (const [content, status] of [
+    [installed + '\nMy notes\n', 'modified'],
+    [installed.replace('workspace thread', 'personal thread'), 'modified'],
+    ['# A manually installed skill\n', 'unmanaged'],
+  ] as const) {
+    put(skill, content);
+    assert.equal(rulesStatus(geminiHome).skill.status, status);
+    assert.match(apply(planSetup({ geminiHome }), false).warnings[0] ?? '', /customized or unmanaged skill/);
+    assert.match(apply(planUninstall({ geminiHome }), false).warnings[0] ?? '', /customized or unmanaged skill/);
+    assert.equal(read(skill), content);
+  }
+});
+
+test('upgrades or removes intact companion skills from older releases', (t) => {
+  const geminiHome = fixture(t);
+  const { skill } = paths(geminiHome);
+  const old = '# An earlier bundled skill\n';
+  const checksum = createHash('sha256').update(old).digest('hex');
+  const rendered = old + '<!-- agy-codex:sha256:' + checksum + ' -->\n';
+  put(skill, rendered);
+  assert.equal(rulesStatus(geminiHome).skill.status, 'outdated');
+  apply(planSetup({ geminiHome }), false);
+  assert.equal(rulesStatus(geminiHome).skill.status, 'managed');
+  assert.ok(read(skill).startsWith(bundled));
+  put(skill, rendered);
+  apply(planUninstall({ geminiHome }), false);
+  assert.equal(existsSync(skill), false);
 });

@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { test } from 'node:test';
+import { prefixedBins } from '../src/environment.js';
 import { askInstall, doctor, parseOnly, setup, upgrade } from '../src/management.js';
 import type { ManagementDeps } from '../src/management.js';
 import type { Command } from '../src/process.js';
 import { paths } from '../src/rules.js';
 import { activeTaskService } from '../src/service.js';
-import { fixture } from './fixture.js';
+import { fixture, put } from './fixture.js';
 
 function fake(options: { interactive?: boolean; answer?: boolean; lookup?: string } = {}) {
   const calls: string[][] = [];
@@ -74,7 +75,7 @@ test('setup never silently installs for non-TTY, declined, or --no-install-deps'
     assert.equal(f.calls.some(([first]) => first === 'install'), false);
     assert.equal(report.commands[0]?.status, 'skipped');
     assert.deepEqual(report.hints, ['npm install -g @openai/codex codex-task --prefer-online']);
-    assert.equal(existsSync(paths(geminiHome).protocol), true);
+    assert.equal(existsSync(paths(geminiHome).skill), true);
   }
 });
 
@@ -89,6 +90,26 @@ test('setup --dry-run previews rule writes and dependency installation without c
   assert.equal(f.calls.some(([first]) => first === 'install'), false);
 });
 
+test('setup discovers an installed CodexTask skill and syncs it alongside the bundled companion', async (t) => {
+  const root = fixture(t);
+  const prefix = join(root, 'mock-prefix');
+  const geminiHome = join(root, 'gemini');
+  const taskBin = put(prefixedBins('codex-task', prefix)[0]!, '', 0o755);
+  put(join(prefix, 'package.json'), '{"name":"codex-task"}');
+  put(join(prefix, 'skills', 'codex-task', 'SKILL.md'), '# CodexTask fixture\n');
+  const f = fake().deps;
+  const services = { ...f, exec: (async (path, args, options) => path === taskBin && args[0] === '--version'
+    ? { code: 0, stdout: 'codex-task 0.2.18', stderr: '' } : f.exec(path, args, options)) satisfies Command };
+  const opts = { geminiHome, prefix, installDeps: false };
+  const { skill, taskSkill } = paths(geminiHome);
+  await setup({ ...opts, syncSkill: false }, services);
+  assert.equal(existsSync(skill), true);
+  assert.equal(existsSync(taskSkill), false);
+  const synced = await setup(opts, services);
+  assert.deepEqual(synced.files, [{ path: taskSkill, action: 'write' }]);
+  assert.equal(readFileSync(taskSkill, 'utf8'), '# CodexTask fixture\n');
+});
+
 test('doctor offline reports all five components without invoking npm', async (t) => {
   const root = fixture(t);
   const f = fake();
@@ -96,6 +117,8 @@ test('doctor offline reports all five components without invoking npm', async (t
   assert.deepEqual(Object.keys(report.components), ['agy-codex', 'codex', 'desktop', 'codex-task', 'sdk']);
   assert.ok(Object.values(report.components).every((component) => component.registry === 'offline' && component.latest === null));
   assert.equal(report.rules.agents.status, 'missing');
+  assert.equal(report.rules.skill.status, 'missing');
+  assert.equal(report.rules.protocol, undefined);
   assert.equal(report.auth.present, false);
   assert.ok(!f.calls.some(([first]) => first === 'view'));
 });
@@ -113,6 +136,23 @@ test('upgrade honors --only, --no-rules, --no-restart-service, and dry-run', asy
   assert.deepEqual(actual.commands, [{ command: 'npm', args: install, status: 'executed' }]);
   assert.deepEqual(f.calls.filter(([first]) => first === 'install'), [install]);
   assert.equal(existsSync(geminiHome), false);
+});
+
+test('upgrade refreshes routing and migrates the old protocol even with --no-sync-skill', async (t) => {
+  const geminiHome = fixture(t);
+  const { protocol, skill, taskSkill } = paths(geminiHome);
+  put(protocol, '<!-- agy-codex:start -->\nold protocol\n<!-- agy-codex:end -->\n');
+  const f = fake();
+  const opts = { geminiHome, only: 'agy-codex', syncSkill: false, installDeps: false };
+  const preview = await upgrade({ ...opts, dryRun: true }, f.deps);
+  assert.ok(preview.files.some(({ path, action }) => path === skill && action === 'write'));
+  assert.equal(existsSync(protocol), true);
+  assert.equal(existsSync(skill), false);
+  const applied = await upgrade(opts, f.deps);
+  assert.deepEqual(applied.files, preview.files);
+  assert.equal(existsSync(protocol), false);
+  assert.equal(existsSync(skill), true);
+  assert.equal(existsSync(taskSkill), false);
 });
 
 test('platform service probe proposes a restart only for the running user service', async () => {

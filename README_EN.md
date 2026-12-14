@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [MIT License](LICENSE)
 
-Antigravity handles planning, design, and writing; Codex handles implementation, debugging, tests, and review. `agy-codex` installs the routing rules and gives each workspace a repeatable Codex handoff. Image generation and editing route to `codex-task image` when available. No startup hooks or background services are installed.
+Antigravity handles planning, design, and writing; Codex handles implementation, debugging, tests, and review. `agy-codex` installs compact routing rules and a companion skill and gives each workspace a repeatable Codex handoff. Image generation and editing route to `codex-task image` when available. No startup hooks or background services are installed.
 
 ## Quick start
 
@@ -32,16 +32,30 @@ The first successful run saves the thread ID under the resolved workspace path. 
 
 A prompt may come from an argument, `--brief`, or piped stdin; supplied inputs are combined in brief → argument → stdin order. `--events-log FILE` saves the raw event stream; it can contain sensitive task content. `--json` emits a compact result with status, thread ID, Codex binary/version, exit code, output path, and final text. Relative artifact paths are resolved from the caller's directory. The default sandbox is `workspace-write`; use `--sandbox read-only` for inspection-only tasks.
 
+### Model, reasoning, and speed
+
+For delegated tasks, the [companion skill](skills/agy-codex/SKILL.md#model-reasoning-effort--fast-mode-selection-matrix) maps simple jobs to `gpt-6.2-sol` / medium / Fast, standard jobs to `gpt-6.2-sol` / high / Fast, and deep work to `gpt-6.3-astra` / medium / no Fast. Use no Fast for unattended or tool-heavy work. User overrides take precedence; omit `--model` to inherit the configured model if a recommended model is unavailable.
+
+```sh
+agy-codex run --brief handoff.md --model gpt-6.2-sol --reasoning medium --fast
+agy-codex run --brief handoff.md --no-fast
+agy-codex run --brief handoff.md --service-tier flex
+```
+
+`--fast` sets Codex `service_tier="priority"`; `--no-fast` sets `"default"` even if the config enables Fast. Without either flag or `--service-tier`, no tier override is sent. Use `--service-tier TIER` on its own; support for a tier depends on the CLI, provider, and model. A local loopback test with Codex CLI 0.177.4 confirmed that `fast` is a compatibility alias for `priority`, `default` clears priority, and `flex` passes through. It did not test live service availability.
+
 ## Manage configuration and updates
 
 | Command | What it does |
 | --- | --- |
 | `agy-codex setup --dry-run --json` | Preview the managed file changes and any dependency installation command. |
-| `agy-codex doctor --offline --json` | Check local CLI, Desktop, SDK, auth, rules, and proxy status without contacting npm. |
+| `agy-codex doctor --offline --json` | Check local CLI, Desktop, SDK, auth, rules, skills, and proxy status without contacting npm. |
 | `agy-codex upgrade --only codex,codex-task --dry-run` | Check npm versions and preview updates. Omit `--dry-run` to apply; use `--yes` to approve npm installs. Desktop and the bundled SDK are reported separately. |
 | `agy-codex uninstall --sync-gemini-cli` | Remove managed routing, including its optional Gemini CLI mirror. Does not uninstall npm packages or delete user-authored rules. |
 
-The managed files are `~/.gemini/config/AGENTS.md` and `~/.gemini/config/rules/codex-delegation-protocol.md`. Keep custom text outside the `agy-codex` marker pair. Setup replaces the known, unchanged legacy policy without duplication and leaves unrecognized manual rules alone with a warning. Use `--sync-gemini-cli` to mirror the routing block to `~/.gemini/GEMINI.md`. If available, the packaged CodexTask skill is copied when it differs; pass `--no-sync-skill` to preserve a customized copy. Use `--no-rules` or `--no-restart-service` to skip those upgrade steps. A service is restarted only after a successful `codex-task` upgrade.
+Setup and upgrade manage the routing block in `~/.gemini/config/AGENTS.md` and install `~/.gemini/config/skills/agy-codex/SKILL.md`. Keep custom rules outside the `agy-codex` markers. Setup strips the managed block from the old `config/rules/codex-delegation-protocol.md` and removes the file only if nothing but whitespace or frontmatter remains. Unmarked rules and custom text are preserved; doctor lists the legacy file only if it remains. Uninstall also removes any remaining legacy managed block and removes the companion skill only if it is an untouched managed copy. Setup and upgrade leave edited or unmanaged companion skills in place with a warning.
+
+Use `--sync-gemini-cli` to mirror the routing block to `~/.gemini/GEMINI.md`. If available, the CodexTask skill is synced separately; `--no-sync-skill` skips only that optional copy, not the agy-codex skill. Uninstall does not touch the CodexTask skill. Use `--no-rules` or `--no-restart-service` to skip those upgrade steps. A service is restarted only after a successful `codex-task` upgrade.
 
 Run `agy-codex <command> --help` for all options, including custom home, npm registry/prefix, model, and binary overrides.
 

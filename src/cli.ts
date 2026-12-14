@@ -30,7 +30,7 @@ function packages(command: Command) {
     .option('--no-install-deps', 'never install dependencies')
     .option('--prefix <path>', 'global npm prefix')
     .option('--registry <url>', 'npm registry URL')
-    .option('--no-sync-skill', 'leave the codex-task skill untouched');
+    .option('--no-sync-skill', 'skip the optional codex-task skill (still install agy-codex)');
 }
 
 function showManagement(report: ReturnType<typeof uninstall>, options: ManagementOpts) {
@@ -61,12 +61,12 @@ async function manage(options: ManagementOpts, action: () => ReturnType<typeof u
 }
 
 let neverInstall = false;
-packages(files(cli.command('setup').description('Install or refresh the Antigravity managed rules')))
+packages(files(cli.command('setup').description('Install or refresh Antigravity routing and skills')))
   .option('--install-deps', 'install missing npm packages without prompting')
   .on('option:no-install-deps', () => { neverInstall = true; })
   .action((options: ManagementOpts) => manage(options, () => setup(neverInstall ? { ...options, installDeps: false } : options)));
 
-cli.command('doctor').description('Check tool versions, auth expiry, rules, and proxy configuration')
+cli.command('doctor').description('Check tool versions, auth expiry, rules, skills, and proxy configuration')
   .option('--offline', 'skip npm registry queries')
   .option('--json', 'write a structured report to stdout')
   .option('--gemini-home <path>', 'Gemini home (default: GEMINI_HOME or ~/.gemini)')
@@ -77,13 +77,13 @@ cli.command('doctor').description('Check tool versions, auth expiry, rules, and 
     line(formatDoctor(report, colorEnabled()));
   });
 
-packages(files(cli.command('upgrade').description('Check npm versions, upgrade tools, and refresh rules')))
+packages(files(cli.command('upgrade').description('Check npm versions, upgrade tools, and refresh rules and skills')))
   .option('--only <list>', 'comma-separated list: agy-codex, codex, codex-task')
   .option('--no-rules', 'skip refreshing rules and skills')
   .option('--no-restart-service', 'leave any active codex-task service running')
   .action((options) => manage(options, () => upgrade(options)));
 
-files(cli.command('uninstall').description('Remove agy-codex managed rule blocks without deleting personal content'))
+files(cli.command('uninstall').description('Remove managed routing and the unmodified agy-codex skill'))
   .action((options: ManagementOpts) => manage(options, () => uninstall(options)));
 
 cli.command('run').description('Run Codex non-interactively and capture the final result')
@@ -103,6 +103,9 @@ cli.command('run').description('Run Codex non-interactively and capture the fina
   .option('--skip-git-repo-check', 'allow a non-Git workspace (automatically enabled outside Git)')
   .option('-m, --model <model>', 'Codex model override')
   .option('--reasoning <effort>', 'Codex model reasoning effort')
+  .option('--fast', 'enable Codex Fast mode (priority tier)')
+  .option('--no-fast', 'disable Fast mode even if enabled in Codex config (default tier)')
+  .addOption(new Option('--service-tier <tier>', 'override the Codex service tier (otherwise inherit config)').conflicts('fast'))
   .option('--thread-source <source>', 'Codex thread source classification', defaultThreadSource)
   .option('-i, --image <path>', 'attach an image (repeatable)', (value: string, existing: string[]) => [...existing, value], [])
   .option('-o, --output <file>', 'write the final agent message to a UTF-8 file')

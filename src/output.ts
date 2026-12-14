@@ -17,7 +17,7 @@ const labels = {
 
 const statusStyles = new Map([
   ['current', '1;32'], ['valid', '1;32'], ['managed', '1;32'],
-  ['outdated', '1;33'], ['unmanaged', '1;33'],
+  ['outdated', '1;33'], ['unmanaged', '1;33'], ['modified', '1;33'],
   ['missing', '1;31'], ['expired', '1;31'], ['invalid', '1;31'], ['unreadable', '1;31'],
   ['offline', '2;36'], ['unpublished', '2;36'], ['unavailable', '2;36'],
 ]);
@@ -42,11 +42,14 @@ export function formatDoctor(report: Awaited<ReturnType<typeof doctor>>, color =
     ? value : value + ' '.repeat((widths[index] ?? 0) - visibleWidth(value))).join('  '));
 
   const { selectedCodex, auth, rules, proxy, platform, notes } = report;
+  const fileStatus = (file: { status: string; path: string }) => status(file.status) + ' — ' + dim(file.path);
   return [
     ...table,
     label('Selected Codex:') + (selectedCodex ? dim(selectedCodex.path) + ' (' + selectedCodex.version + ')' : 'none'),
     label('Auth:') + status(auth.status) + (auth.expiresAt ? ' (access token expires ' + auth.expiresAt + ')' : '') + ' — ' + dim(auth.path),
-    ...Object.values(rules).map((rule) => label('Rule:') + status(rule.status) + ' — ' + dim(rule.path)),
+    label('Rule:') + fileStatus(rules.agents),
+    label('Skill:') + fileStatus(rules.skill),
+    ...(rules.protocol ? [label('Legacy rule:') + fileStatus(rules.protocol)] : []),
     label('Proxy:') + '(' + platform + ') HTTP=' + proxy.http + ' HTTPS=' + proxy.https + ' NO_PROXY=' + proxy.noProxy,
     ...notes.map((note) => style(note, '33')),
   ].join('\n');

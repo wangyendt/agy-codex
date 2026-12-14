@@ -2,7 +2,7 @@
 
 [English](README_EN.md) · [MIT 许可证](LICENSE)
 
-用 Antigravity 做规划、设计和写作，把编码、调试、测试和审查交给 Codex。`agy-codex` 安装分工规则，并为每个工作区保存可继续的 Codex 会话。文生图和图生图优先交给 `codex-task image`。工具不安装启动钩子，也不新建后台服务。
+用 Antigravity 做规划、设计和写作，把编码、调试、测试和审查交给 Codex。`agy-codex` 安装精简的分工规则与配套技能，并为每个工作区保存可继续的 Codex 会话。文生图和图生图优先交给 `codex-task image`。工具不安装启动钩子，也不新建后台服务。
 
 ## 快速开始
 
@@ -32,16 +32,30 @@ agy-codex run --cwd . --review --uncommitted
 
 交接内容可以来自 `--brief`、命令行参数和管道输入，顺序依次为文件、参数、标准输入。`--events-log FILE` 保存原始 JSONL，可能包含任务敏感内容。`--json` 只输出状态、会话 ID、Codex 路径及版本、退出码、输出路径和最终消息。产物的相对路径以调用目录为准。默认沙箱为 `workspace-write`；只读任务可用 `--sandbox read-only`。
 
+### 模型、推理强度与速度
+
+[配套技能](skills/agy-codex/SKILL.md#model-reasoning-effort--fast-mode-selection-matrix)为委派任务提供默认组合：简单任务用 `gpt-6.2-sol` / medium / Fast，常规任务用 `gpt-6.2-sol` / high / Fast，复杂任务用 `gpt-6.3-astra` / medium / 不开 Fast。无人值守或需要多次调用工具的任务建议关闭 Fast。以用户指定值为准；推荐模型不可用时，省略 `--model` 以沿用 Codex 配置。
+
+```sh
+agy-codex run --brief handoff.md --model gpt-6.2-sol --reasoning medium --fast
+agy-codex run --brief handoff.md --no-fast
+agy-codex run --brief handoff.md --service-tier flex
+```
+
+`--fast` 设置 `service_tier="priority"`；`--no-fast` 设置 `"default"`，即使 Codex 配置已开启 Fast 也会覆盖。三个速度参数都不传时，沿用 Codex 配置。`--service-tier TIER` 需单独使用；具体档位取决于 CLI、服务提供方和模型。在 Codex CLI 0.177.4 上用本地回环验证：`fast` 是 `priority` 的兼容别名，`default` 会关闭优先档，`flex` 会原样传递。未调用线上模型验证档位可用性。
+
 ## 配置和升级
 
 | 命令 | 用途 |
 | --- | --- |
 | `agy-codex setup --dry-run --json` | 预览规则文件变更和依赖安装命令。 |
-| `agy-codex doctor --offline --json` | 不访问 npm，检查本地 CLI、Desktop、SDK、认证、规则和代理。 |
+| `agy-codex doctor --offline --json` | 不访问 npm，检查本地 CLI、Desktop、SDK、认证、规则、技能和代理。 |
 | `agy-codex upgrade --only codex,codex-task --dry-run` | 检查 npm 版本并预览升级。去掉 `--dry-run` 才会执行；`--yes` 同意安装。Desktop 和内置 SDK 单独报告。 |
 | `agy-codex uninstall --sync-gemini-cli` | 删除托管规则及 Gemini CLI 镜像，不卸载 npm 包或删除用户规则。 |
 
-默认管理 `~/.gemini/config/AGENTS.md` 和 `~/.gemini/config/rules/codex-delegation-protocol.md`。自定义内容请写在 `agy-codex` 标记外。已知且未修改的旧规则会原位迁移；无法识别的手写规则会保留并告警，以免重复或覆盖。`--sync-gemini-cli` 可将托管块同步到 `~/.gemini/GEMINI.md`。当 CodexTask 自带的技能文件与本地不同时会同步；若已自行修改，可用 `--no-sync-skill` 保留本地版本。升级时用 `--no-rules` 或 `--no-restart-service` 跳过对应操作。只有成功升级 `codex-task` 后才会重启正在运行的服务。
+安装和升级会管理 `~/.gemini/config/AGENTS.md` 中的分工块，并安装 `~/.gemini/config/skills/agy-codex/SKILL.md`。自定义规则请写在 `agy-codex` 标记外。安装时会移除旧 `config/rules/codex-delegation-protocol.md` 中的托管块；仅当剩下空白或文件头元数据时才删除该文件。手写规则和自定义内容会保留；`doctor` 仅在旧文件仍存在时报告。卸载时也会清理残留的旧托管块，并仅删除未修改的托管配套技能。安装和升级遇到自定义或非托管的配套技能时会保留并告警。
+
+`--sync-gemini-cli` 可将托管块同步到 `~/.gemini/GEMINI.md`。如果存在 CodexTask 技能则单独同步；`--no-sync-skill` 只跳过该可选技能，不影响 agy-codex 配套技能。卸载不移除 CodexTask 技能。升级时用 `--no-rules` 或 `--no-restart-service` 跳过对应操作。只有成功升级 `codex-task` 后才会重启正在运行的服务。
 
 用 `agy-codex <命令> --help` 查看全部参数，包括自定义配置目录、npm registry/prefix、模型和二进制路径。
 

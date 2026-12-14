@@ -26,6 +26,8 @@ export interface RunOpts {
   skipGitRepoCheck?: boolean;
   model?: string;
   reasoning?: string;
+  fast?: boolean;
+  serviceTier?: string;
   threadSource?: string;
   image?: string[];
   output?: string;
@@ -106,6 +108,15 @@ export function codexArgs(options: RunOpts, cwd: string, mode: RunMode, thread: 
   if (options.skipGitRepoCheck || !isGitWorkspace(cwd)) args.push('--skip-git-repo-check');
   if (options.model) args.push('--model=' + options.model);
   if (options.reasoning) args.push('-c', 'model_reasoning_effort=' + JSON.stringify(options.reasoning));
+  if (options.serviceTier !== undefined && options.fast !== undefined) {
+    throw new Error('--service-tier cannot be combined with --fast or --no-fast.');
+  }
+  // Use the stable config override rather than assuming Codex has a dedicated speed flag.
+  const tier = options.serviceTier ?? (options.fast === undefined ? undefined : options.fast ? 'priority' : 'default');
+  if (tier !== undefined) {
+    if (!/^[a-z\d][a-z\d_-]*$/i.test(tier)) throw new Error('--service-tier expects a tier identifier (e.g. priority, default, flex).');
+    args.push('-c', 'service_tier=' + JSON.stringify(tier));
+  }
   const threadSource = options.threadSource ?? defaultThreadSource;
   if (threadSource) args.push('--thread-source=' + threadSource);
   for (const image of options.image ?? []) args.push('--image=' + resolve(image));
@@ -203,6 +214,7 @@ export async function run(options: RunOpts, positional?: string): Promise<RunRep
     const prompt = [brief, positional, piped].filter((part) => part?.trim()).join('\n\n');
     if (!prompt && (mode === 'new' || mode === 'resume')) throw new Error('Supply a prompt, --brief file, or piped stdin.');
     if (prompt && reviewTargets) throw new Error('Codex review accepts a review target or a custom prompt, not both.');
+    const args = codexArgs(options, cwd, mode, thread, Boolean(prompt));
     const { env } = await detectProxy();
     const bin = override ? await probe(override, undefined, env) : (await findCodex({}, undefined, env)).selected;
     if (!bin) throw new Error('No usable Codex binary found. Run agy-codex doctor or agy-codex setup.');
@@ -213,7 +225,7 @@ export async function run(options: RunOpts, positional?: string): Promise<RunRep
     report.resumed = mode === 'resume';
     report.outputPath = output ?? null;
     const events: Events = { threadId: mode === 'resume' ? thread ?? null : null, text: '', failed: false };
-    report.exitCode = await execute(bin.path, codexArgs(options, cwd, mode, thread, Boolean(prompt)), cwd, prompt, env, events, eventsLog);
+    report.exitCode = await execute(bin.path, args, cwd, prompt, env, events, eventsLog);
     report.threadId = events.threadId;
     report.text = events.text;
     if (output && (events.text || report.exitCode === 0)) writeAtomic(output, events.text, managedFile(output)?.mode);

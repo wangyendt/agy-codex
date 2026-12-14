@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { manifest } from '../src/package.js';
-import { paths, start } from '../src/rules.js';
+import { end, paths, start } from '../src/rules.js';
 import type { RunReport } from '../src/run.js';
 import { codexArgs } from '../src/run.js';
 import { fixture, put } from './fixture.js';
@@ -24,11 +24,19 @@ test('CLI setup and uninstall round-trip managed blocks; offline doctor emits cl
   const home = join(root, 'gemini');
   const p = paths(home);
   put(p.agents, 'My personal note\n');
+  put(p.protocol, '---\ntrigger: model_decision\n---\n\n' + start + '\nOld protocol\n' + end + '\n');
+  const before = invoke(['doctor', '--offline', '--gemini-home', home, '--codex-home', root]);
+  assert.equal(before.status, 0, before.stderr);
+  assert.match(before.stdout, /Legacy rule: managed .*codex-delegation-protocol\.md/);
+  assert.match(before.stdout, /Run agy-codex setup to migrate the legacy protocol/);
+
   const setup = invoke(['setup', '--gemini-home', home, '--sync-gemini-cli', '--no-install-deps', '--no-sync-skill', '--json']);
   assert.equal(setup.status, 0, setup.stderr);
-  assert.equal(JSON.parse(setup.stdout).files.length, 3);
+  assert.equal(JSON.parse(setup.stdout).files.length, 4);
   assert.equal(readFileSync(p.agents, 'utf8').split(start).length, 2);
   assert.equal(existsSync(p.gemini), true);
+  assert.equal(existsSync(p.protocol), false);
+  assert.equal(existsSync(p.taskSkill), false);
 
   const local = join(root, 'codex');
   put(join(local, 'auth.json'), '{"OPENAI_API_KEY":"super-secret"}');
@@ -40,13 +48,15 @@ test('CLI setup and uninstall round-trip managed blocks; offline doctor emits cl
   const health = JSON.parse(doctor.stdout);
   assert.equal(health.offline, true);
   assert.equal(health.rules.agents.status, 'managed');
-  assert.equal(health.rules.protocol.status, 'managed');
+  assert.deepEqual(health.rules.skill, { path: p.skill, status: 'managed' });
+  assert.equal(health.rules.protocol, undefined);
   assert.equal(health.auth.status, 'api-key');
 
   const uninstall = invoke(['uninstall', '--gemini-home', home, '--sync-gemini-cli', '--json']);
   assert.equal(uninstall.status, 0, uninstall.stderr);
   assert.equal(readFileSync(p.agents, 'utf8'), 'My personal note\n');
   assert.equal(existsSync(p.protocol), false);
+  assert.equal(existsSync(p.skill), false);
 });
 
 test('piped doctor is plain by default, honors FORCE_COLOR, and lets NO_COLOR opt out', (t) => {
@@ -56,6 +66,8 @@ test('piped doctor is plain by default, honors FORCE_COLOR, and lets NO_COLOR op
   const plain = invoke(args, '', env);
   assert.equal(plain.status, 0, plain.stderr);
   assert.ok(!plain.stdout.includes('\x1b'));
+  assert.match(plain.stdout, /Skill: missing .*agy-codex[/\\]SKILL\.md/);
+  assert.doesNotMatch(plain.stdout, /Legacy rule:|codex-delegation-protocol\.md/);
   const colored = invoke(args, '', { ...env, FORCE_COLOR: '1' });
   assert.equal(colored.status, 0, colored.stderr);
   assert.ok(colored.stdout.startsWith('\x1b[1mComponent\x1b[0m'));
@@ -134,6 +146,7 @@ test('run combines brief, arbitrary prompt and stdin; saves final message, raw s
   assert.deepEqual(text.argv.slice(0, 5), ['exec', '-C', realpathSync(root), '-s', 'workspace-write']);
   assert.ok(text.argv.includes('--skip-git-repo-check'));
   assert.ok(text.argv.includes('model_reasoning_effort="high"'));
+  assert.ok(!text.argv.some((arg: string) => arg.startsWith('service_tier=')));
   assert.ok(text.argv.includes('--model=model with spaces'));
   assert.ok(text.argv.includes('--thread-source=workspace'));
   assert.equal(text.argv.filter((arg: string) => arg === '--image=' + image).length, 2);
@@ -141,6 +154,52 @@ test('run combines brief, arbitrary prompt and stdin; saves final message, raw s
   assert.match(eventLog, /not-json\n/);
   assert.ok(eventLog.endsWith('{"type":"turn.completed"}'));
   assert.deepEqual(JSON.parse(readFileSync(state, 'utf8')), { [realpathSync(root)]: 'thread-mock' });
+});
+
+test('CLI forwards fast, no-fast and explicit service tiers through -c', (t) => {
+  const root = fixture(t);
+  const args = ['run', '--cwd', root, '--codex-bin', mock, '--json'];
+  for (const [flags, tier] of [
+    [['--fast'], 'priority'], [['--no-fast'], 'default'], [['--service-tier', 'flex'], 'flex'],
+    [['--service-tier=fast'], 'fast'],
+  ] as const) {
+    const result = invoke([...args, ...flags, 'prompt']);
+    assert.equal(result.status, 0, result.stderr);
+    const { argv } = JSON.parse(JSON.parse(result.stdout).text) as { argv: string[] };
+    assert.deepEqual(argv.filter((arg) => arg.startsWith('service_tier=')), ['service_tier=' + JSON.stringify(tier)]);
+    assert.equal(argv[argv.indexOf('service_tier=' + JSON.stringify(tier)) - 1], '-c');
+    assert.ok(!argv.some((arg) => /^--(?:no-)?fast$|^--service-tier/.test(arg)));
+  }
+});
+
+test('CLI rejects service-tier conflicts before starting Codex', (t) => {
+  const root = fixture(t);
+  const args = ['run', '--cwd', root, '--codex-bin', join(root, 'not-codex'), '--json'];
+  for (const flag of ['--fast', '--no-fast']) {
+    for (const flags of [[flag, '--service-tier=flex'], ['--service-tier=flex', flag]]) {
+      const result = invoke([...args, ...flags, 'prompt']);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /--service-tier.*cannot be used with/);
+      assert.match(result.stderr, new RegExp(flag));
+      assert.doesNotMatch(result.stderr, /version of|No usable Codex/);
+    }
+  }
+  const invalid = invoke([...args, '--service-tier=', 'prompt']);
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /expects a tier identifier/);
+  assert.equal(JSON.parse(invalid.stdout).ok, false);
+});
+
+test('speed overrides are passed for all Codex execution modes', (t) => {
+  const root = fixture(t);
+  for (const mode of ['new', 'resume', 'fork', 'review'] as const) {
+    const thread = mode === 'resume' || mode === 'fork' ? 'example' : undefined;
+    const base = { sandbox: 'workspace-write' } as const;
+    assert.ok(!codexArgs(base, root, mode, thread, true).some((arg) => arg.startsWith('service_tier=')));
+    const args = codexArgs({ ...base, fast: false }, root, mode, thread, true);
+    assert.deepEqual(args.slice(args.indexOf('-c'), args.indexOf('-c') + 2), ['-c', 'service_tier="default"']);
+    assert.throws(() => codexArgs({ ...base, fast: false, serviceTier: 'flex' }, root, mode, thread, true), /cannot be combined/);
+  }
 });
 
 test('run resumes saved workspace threads, --new replaces the mapping, and --fork records a new ID', (t) => {

@@ -110,8 +110,8 @@ async function install(packages: string[], options: ManagementOpts, deps: Manage
 async function configure(options: ManagementOpts, deps: ManagementDeps, env: NodeJS.ProcessEnv, dryRun: boolean) {
   const task = options.syncSkill === false ? undefined : await findTask(options, deps.exec, env);
   const root = task ? await packageRoot(task.path, 'codex-task') : undefined;
-  const skill = root ? join(root, 'skills', 'codex-task', 'SKILL.md') : undefined;
-  return apply(planSetup({ ...options, geminiHome: geminiHome(options.geminiHome) }, skill), dryRun);
+  const taskSkill = root ? join(root, 'skills', 'codex-task', 'SKILL.md') : undefined;
+  return apply(planSetup({ ...options, geminiHome: geminiHome(options.geminiHome) }, taskSkill), dryRun);
 }
 
 function combine(report: Report, config: ChangedFiles) {
@@ -148,6 +148,10 @@ export async function doctor(options: ManagementOpts & { offline?: boolean; code
   if (sdk.status === 'outdated') {
     notes.push('The bundled SDK is behind npm independently of the codex-task CLI; update codex-task when it ships a newer SDK.');
   }
+  const rules = rulesStatus(geminiHome(options.geminiHome));
+  if (rules.protocol?.status === 'managed') {
+    notes.push('Run agy-codex setup to migrate the legacy protocol to the companion skill.');
+  }
   return {
     ok: true,
     offline: Boolean(options.offline),
@@ -155,7 +159,7 @@ export async function doctor(options: ManagementOpts & { offline?: boolean; code
     components: { 'agy-codex': info['agy-codex'], codex, desktop, 'codex-task': info['codex-task'], sdk },
     selectedCodex: info.selectedCodex,
     auth: authStatus(resolve(options.codexHome ?? services.env.CODEX_HOME ?? join(homedir(), '.codex'))),
-    rules: rulesStatus(geminiHome(options.geminiHome)),
+    rules,
     proxy: proxy.sources,
     notes,
   };

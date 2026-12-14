@@ -27,6 +27,7 @@ test('doctor styling preserves column alignment and distinguishes statuses, path
     auth: { status: 'valid', present: true, path: '/home/auth.json', expiresAt: '2099-01-01T00:00:00.000Z' },
     rules: {
       agents: { path: '/home/AGENTS.md', status: 'unmanaged' },
+      skill: { path: '/home/skills/agy-codex/SKILL.md', status: 'modified' },
       protocol: { path: '/home/handoff.md', status: 'managed' },
     },
     proxy: { http: 'none', https: 'env', noProxy: 'none' },
@@ -44,11 +45,11 @@ test('doctor styling preserves column alignment and distinguishes statuses, path
   for (const [code, words] of [
     ['1', ['Component', 'Local', 'Latest', 'Status', 'Path']],
     ['1;32', ['current', 'valid', 'managed']],
-    ['1;33', ['outdated', 'unmanaged']],
+    ['1;33', ['outdated', 'unmanaged', 'modified']],
     ['1;31', ['unreadable', 'missing']],
     ['2;36', ['offline', 'unpublished']],
-    ['2', ['/bin/codex', '/home/auth.json', '/home/AGENTS.md']],
-    ['1;36', ['Selected Codex:', 'Auth:', 'Rule:', 'Proxy:']],
+    ['2', ['/bin/codex', '/home/auth.json', '/home/AGENTS.md', '/home/skills/agy-codex/SKILL.md']],
+    ['1;36', ['Selected Codex:', 'Auth:', 'Rule:', 'Skill:', 'Legacy rule:', 'Proxy:']],
     ['33', report.notes],
   ] as const) {
     for (const word of words) assert.ok(colored.includes(`\x1b[${code}m${word}\x1b[0m`), `Expected style for ${word}`);
