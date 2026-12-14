@@ -36,6 +36,8 @@ agy-codex run --cwd . --review --uncommitted
 
 [配套技能](skills/agy-codex/SKILL.md#model-reasoning-effort--fast-mode-selection-matrix)为委派任务提供默认组合：简单任务用 `gpt-6.2-sol` / medium / Fast，常规任务用 `gpt-6.2-sol` / high / Fast，复杂任务用 `gpt-6.3-astra` / medium / 不开 Fast。无人值守或需要多次调用工具的任务建议关闭 Fast。以用户指定值为准；推荐模型不可用时，省略 `--model` 以沿用 Codex 配置。
 
+视频、音频/语音和同步传感器与媒体分析归入 [T3 多模态流程](skills/agy-codex/SKILL.md#multimodal-video-audio-and-sensor-analysis)。
+
 ```sh
 agy-codex run --brief handoff.md --model gpt-6.2-sol --reasoning medium --fast
 agy-codex run --brief handoff.md --no-fast

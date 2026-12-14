@@ -36,6 +36,8 @@ A prompt may come from an argument, `--brief`, or piped stdin; supplied inputs a
 
 For delegated tasks, the [companion skill](skills/agy-codex/SKILL.md#model-reasoning-effort--fast-mode-selection-matrix) maps simple jobs to `gpt-6.2-sol` / medium / Fast, standard jobs to `gpt-6.2-sol` / high / Fast, and deep work to `gpt-6.3-astra` / medium / no Fast. Use no Fast for unattended or tool-heavy work. User overrides take precedence; omit `--model` to inherit the configured model if a recommended model is unavailable.
 
+Video, audio/speech, and synchronized sensor and media analysis follow the [T3 multimodal workflow](skills/agy-codex/SKILL.md#multimodal-video-audio-and-sensor-analysis).
+
 ```sh
 agy-codex run --brief handoff.md --model gpt-6.2-sol --reasoning medium --fast
 agy-codex run --brief handoff.md --no-fast

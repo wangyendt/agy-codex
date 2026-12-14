@@ -1,6 +1,6 @@
 ---
 name: agy-codex
-description: Delegate Antigravity engineering work to Codex with agy-codex, choose model, reasoning effort and Fast mode, resume or review threads, and route image generation or editing to CodexTask.
+description: Delegate Antigravity engineering and multimodal analysis to Codex with agy-codex, choose model, reasoning effort and Fast mode, resume or review threads, and route image generation or editing to CodexTask.
 ---
 
 # Antigravity → Codex handoffs
@@ -13,7 +13,7 @@ Keep writing, design, brainstorming, requirements, planning, final synthesis, an
 | --- | --- | --- |
 | **T1 Simple Execution** | Single-file edits, short scripts, config/README changes, lint/format fixes, focused unit tests | `--model gpt-6.2-sol --reasoning medium --fast` |
 | **T2 Standard / Multi-file Execution** | Multi-file features, standard refactors, bug debugging, CI/build fixes, routine reviews, desktop/mobile updates | `--model gpt-6.2-sol --reasoning high --fast`; use `--no-fast` for unattended work or expected 20+ tool calls / large-context loops |
-| **T3 High-Complexity / Deep Reasoning / Multimodal & Algorithm Work** | Video or multi-frame analysis, 3D modeling/geometry/SLAM/calibration/visualization, ML/DL architecture and training optimization, tricky concurrency or root-cause debugging, cross-module architecture refactors | `--model gpt-6.3-astra --reasoning medium --no-fast`; raise to `high` for the hardest optimization or critical verification. Use Fast only when the user explicitly requests urgent priority. |
+| **T3 High-Complexity / Deep Reasoning / Multimodal & Algorithm Work** | Video or multi-frame analysis, audio/speech, synchronized sensor and media analysis (IMU, mic array, VPU, camera/phone recordings), 3D modeling/geometry/SLAM/calibration/visualization, ML/DL architecture and training optimization, tricky concurrency or root-cause debugging, cross-module architecture refactors | `--model gpt-6.3-astra --reasoning medium --no-fast`; raise to `high` for the hardest optimization or critical verification. Use Fast only when the user explicitly requests urgent priority. |
 
 **Fast-mode decision factors:**
 
@@ -33,6 +33,18 @@ Write a short UTF-8 brief in the task's scratch/artifact directory:
 2. Paths and line ranges for the plan, source, and inputs. Send pointers, not file dumps or transcripts.
 3. Acceptance criteria and exact verification commands.
 4. Return contract: status, changed files, executed checks with results, and blockers.
+
+## Multimodal: video, audio, and sensor analysis
+
+Route video, audio/speech, and synchronized sensor+media analysis (e.g. IMU + air mics + VPU + synchronized camera video or phone audio) to **T3**: `--model gpt-6.3-astra --reasoning medium --no-fast`.
+Use `--reasoning high --no-fast` for hard-negative root-cause diagnosis, feature/architecture optimization, or critical QA.
+
+`agy-codex run` and `codex exec` accept only image attachments via `-i <image>`; neither has `--video` or `--audio` flags.
+In the Handoff Brief, give source paths, sync offsets or markers, and time ranges of interest. Instruct Codex to use `ffmpeg` and Python in the workspace to extract timestamped keyframes/contact sheets and generate time-aligned waveform, spectrogram, and sensor plots on a shared timeline.
+Use `view_image` to inspect the original-resolution keyframes and plots for evidence; use contact sheets to find intervals, not to judge fine detail.
+
+For speech or direct acoustic listening (e.g. phone narration or single-channel mic/VPU clips), check `codex-task text --help` and prefer `codex-task text -a AUDIO --model gpt-6.3-astra "PROMPT"` only if the installed CLI supports `-a/--audio` and sending the clip is permitted.
+Otherwise, transcribe and align speech locally (e.g. Whisper/ASR) alongside spectrogram plots; use aligned waveforms and spectrograms for non-speech audio.
 
 ## Execute, resume, fork, and review
 
