@@ -4,6 +4,7 @@ import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import { authStatus, detectProxy, findCodex, findTask, npmFlags, packageNames, prefixedBins, sdkInfo, versions } from './environment.js';
 import type { Component, ToolOptions } from './environment.js';
+import { hookStatus, planHook } from './hooks.js';
 import { command, executable, npmExecutable, packageRoot } from './process.js';
 import type { Command } from './process.js';
 import { apply, planSetup, planUninstall, rulesStatus } from './rules.js';
@@ -18,6 +19,7 @@ export interface ManagementOpts extends ToolOptions {
   json?: boolean;
   syncGeminiCli?: boolean;
   syncSkill?: boolean;
+  hook?: boolean;
 }
 
 export interface UpgradeOpts extends ManagementOpts {
@@ -107,11 +109,18 @@ async function install(packages: string[], options: ManagementOpts, deps: Manage
   return action.status === 'executed';
 }
 
+function planConfiguration(options: ManagementOpts, taskSkill?: string) {
+  const home = geminiHome(options.geminiHome);
+  const plan = planSetup({ ...options, geminiHome: home }, taskSkill);
+  plan.changes.push(...planHook(home, options.hook !== false).changes);
+  return plan;
+}
+
 async function configure(options: ManagementOpts, deps: ManagementDeps, env: NodeJS.ProcessEnv, dryRun: boolean) {
   const task = options.syncSkill === false ? undefined : await findTask(options, deps.exec, env);
   const root = task ? await packageRoot(task.path, 'codex-task') : undefined;
   const taskSkill = root ? join(root, 'skills', 'codex-task', 'SKILL.md') : undefined;
-  return apply(planSetup({ ...options, geminiHome: geminiHome(options.geminiHome) }, taskSkill), dryRun);
+  return apply(planConfiguration(options, taskSkill), dryRun);
 }
 
 function combine(report: Report, config: ChangedFiles) {
@@ -121,8 +130,8 @@ function combine(report: Report, config: ChangedFiles) {
 }
 
 export async function setup(options: ManagementOpts, services = deps()): Promise<Report> {
-  // Reject malformed marker pairs before any installation or user-config writes.
-  planSetup({ ...options, geminiHome: geminiHome(options.geminiHome) });
+  // Reject malformed marker pairs or hook configuration before installing or writing files.
+  planConfiguration(options);
   const { env } = await detectProxy(services.exec, services.env);
   const [codex, task] = await Promise.all([findCodex(options, services.exec, env), findTask(options, services.exec, env)]);
   const missing = [...(!codex.standalone?.version ? [packageNames.codex] : []), ...(!task?.version ? [packageNames['codex-task']] : [])];
@@ -148,7 +157,8 @@ export async function doctor(options: ManagementOpts & { offline?: boolean; code
   if (sdk.status === 'outdated') {
     notes.push('The bundled SDK is behind npm independently of the codex-task CLI; update codex-task when it ships a newer SDK.');
   }
-  const rules = rulesStatus(geminiHome(options.geminiHome));
+  const home = geminiHome(options.geminiHome);
+  const rules = rulesStatus(home);
   if (rules.protocol?.status === 'managed') {
     notes.push('Run agy-codex setup to migrate the legacy protocol to the companion skill.');
   }
@@ -160,6 +170,7 @@ export async function doctor(options: ManagementOpts & { offline?: boolean; code
     selectedCodex: info.selectedCodex,
     auth: authStatus(resolve(options.codexHome ?? services.env.CODEX_HOME ?? join(homedir(), '.codex'))),
     rules,
+    hook: hookStatus(home),
     proxy: proxy.sources,
     notes,
   };
@@ -178,7 +189,7 @@ export function parseOnly(only?: string): Component[] {
 
 export async function upgrade(options: UpgradeOpts, services = deps()): Promise<Report> {
   const components = parseOnly(options.only);
-  if (options.rules !== false) planSetup({ ...options, geminiHome: geminiHome(options.geminiHome) });
+  if (options.rules !== false) planConfiguration(options);
   const { env } = await detectProxy(services.exec, services.env);
   const before = await versions(options, false, services.exec, env);
   const report = reportFor(options);
@@ -211,6 +222,7 @@ export async function upgrade(options: UpgradeOpts, services = deps()): Promise<
         const args = ['setup', '--no-install-deps', '--json',
           '--gemini-home', geminiHome(options.geminiHome), ...npmFlags(options),
           ...(options.syncGeminiCli ? ['--sync-gemini-cli'] : []),
+          ...(options.hook === false ? ['--no-hook'] : []),
           ...(options.syncSkill === false ? ['--no-sync-skill'] : [])];
         const result = await services.exec(updated, args, { env, timeout: 30000 });
         if (result.code === 0) {
@@ -254,5 +266,8 @@ export async function upgrade(options: UpgradeOpts, services = deps()): Promise<
 }
 
 export function uninstall(options: ManagementOpts): Report {
-  return combine(reportFor(options), apply(planUninstall({ ...options, geminiHome: geminiHome(options.geminiHome) }), Boolean(options.dryRun)));
+  const home = geminiHome(options.geminiHome);
+  const plan = planUninstall({ ...options, geminiHome: home });
+  plan.changes.push(...planHook(home, false).changes);
+  return combine(reportFor(options), apply(plan, Boolean(options.dryRun)));
 }

@@ -28,11 +28,12 @@ test('CLI setup and uninstall round-trip managed blocks; offline doctor emits cl
   const before = invoke(['doctor', '--offline', '--gemini-home', home, '--codex-home', root]);
   assert.equal(before.status, 0, before.stderr);
   assert.match(before.stdout, /Legacy rule: managed .*codex-delegation-protocol\.md/);
+  assert.match(before.stdout, /Hook: missing — .*hooks\.json \(agy-codex-guard\)/);
   assert.match(before.stdout, /Run agy-codex setup to migrate the legacy protocol/);
 
   const setup = invoke(['setup', '--gemini-home', home, '--sync-gemini-cli', '--no-install-deps', '--no-sync-skill', '--json']);
   assert.equal(setup.status, 0, setup.stderr);
-  assert.equal(JSON.parse(setup.stdout).files.length, 4);
+  assert.equal(JSON.parse(setup.stdout).files.length, 5);
   assert.equal(readFileSync(p.agents, 'utf8').split(start).length, 2);
   assert.equal(existsSync(p.gemini), true);
   assert.equal(existsSync(p.protocol), false);
@@ -50,6 +51,7 @@ test('CLI setup and uninstall round-trip managed blocks; offline doctor emits cl
   assert.equal(health.rules.agents.status, 'managed');
   assert.deepEqual(health.rules.skill, { path: p.skill, status: 'managed' });
   assert.equal(health.rules.protocol, undefined);
+  assert.equal(health.hook.status, 'managed');
   assert.equal(health.auth.status, 'api-key');
 
   const uninstall = invoke(['uninstall', '--gemini-home', home, '--sync-gemini-cli', '--json']);
@@ -57,6 +59,18 @@ test('CLI setup and uninstall round-trip managed blocks; offline doctor emits cl
   assert.equal(readFileSync(p.agents, 'utf8'), 'My personal note\n');
   assert.equal(existsSync(p.protocol), false);
   assert.equal(existsSync(p.skill), false);
+  assert.equal(existsSync(health.hook.path), false);
+});
+
+test('CLI honors --no-hook on setup and fails open on malformed guard stdin', (t) => {
+  const home = fixture(t);
+  const setup = invoke(['setup', '--gemini-home', home, '--no-install-deps', '--no-sync-skill', '--no-hook', '--json']);
+  assert.equal(setup.status, 0, setup.stderr);
+  assert.equal(existsSync(join(home, 'config', 'hooks.json')), false);
+  const decision = invoke(['guard'], '{broken');
+  assert.equal(decision.status, 0, decision.stderr);
+  assert.equal(decision.stderr, '');
+  assert.deepEqual(JSON.parse(decision.stdout), { decision: 'allow' });
 });
 
 test('piped doctor is plain by default, honors FORCE_COLOR, and lets NO_COLOR opt out', (t) => {

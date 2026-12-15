@@ -41,7 +41,7 @@ export function formatDoctor(report: Awaited<ReturnType<typeof doctor>>, color =
   const table = rows.map((row) => row.map((value, index) => index === row.length - 1
     ? value : value + ' '.repeat((widths[index] ?? 0) - visibleWidth(value))).join('  '));
 
-  const { selectedCodex, auth, rules, proxy, platform, notes } = report;
+  const { selectedCodex, auth, rules, hook, proxy, platform, notes } = report;
   const fileStatus = (file: { status: string; path: string }) => status(file.status) + ' — ' + dim(file.path);
   return [
     ...table,
@@ -49,6 +49,7 @@ export function formatDoctor(report: Awaited<ReturnType<typeof doctor>>, color =
     label('Auth:') + status(auth.status) + (auth.expiresAt ? ' (access token expires ' + auth.expiresAt + ')' : '') + ' — ' + dim(auth.path),
     label('Rule:') + fileStatus(rules.agents),
     label('Skill:') + fileStatus(rules.skill),
+    label('Hook:') + fileStatus(hook) + ' (' + hook.key + ')',
     ...(rules.protocol ? [label('Legacy rule:') + fileStatus(rules.protocol)] : []),
     label('Proxy:') + '(' + platform + ') HTTP=' + proxy.http + ' HTTPS=' + proxy.https + ' NO_PROXY=' + proxy.noProxy,
     ...notes.map((note) => style(note, '33')),

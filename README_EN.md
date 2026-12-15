@@ -20,7 +20,7 @@ Before the first npm release, clone this repository and run `npm ci`, `npm run b
 
 ## Delegate a task
 
-Use `agy-codex run` upfront for builds, packaging/deployment, ADB/device installs and flashing, remote SSH/GPU training and evals, monitoring, and broad code or log sweeps. If you expect four or more shell commands, retry/fix cycles, a sweep of more than five files, or large logs, delegate the whole loop rather than one command at a time. Don't use `invoke_subagent(self)` or AGY coding subagents to bypass Codex; reserve AGY subagents for `browser` or lightweight doc/web `research`.
+On Turn 1, use `agy-codex run` for any ADB/device operation (pull, install, flash), SSH/SCP/rsync or other remote-server operation, source-code or script edit, or build/package/test/debug loop—even if it looks like one or two commands. Apart from the handoff itself, reserve AGY’s `run_command` for 1–3 local read-only lookups, such as `git status`, `ls`, and `git diff --stat`. AGY owns docs, plans, Markdown, design, and synthesis, and uses `read_file` to inspect decisive evidence firsthand. Reserve AGY subagents for `browser` or lightweight doc/web `research`, not as substitutes for Codex.
 
 For investigations or experiments, have Codex gather the evidence and return a short brief with `file:line` pointers, key metric tables, or excerpts. AGY reads the 2–4 pivotal source locations, diff hunks, or tables first-hand and decides what to do. Then resume the Codex thread with just the delta. See the [insight-preserving workflow](skills/agy-codex/SKILL.md#preserve-agy-insight-while-cutting-quota-burn).
 
@@ -63,13 +63,15 @@ Run `doctor` and `upgrade` on demand, never at session startup.
 | Command | What it does |
 | --- | --- |
 | `agy-codex setup --dry-run --json` | Preview the managed file changes and any dependency installation command. |
-| `agy-codex doctor --offline --json` | Check local CLI, Desktop, SDK, auth, rules, skills, and proxy status without contacting npm. |
+| `agy-codex doctor --offline --json` | Check local CLI, Desktop, SDK, auth, rules, skills, hooks, and proxy status without contacting npm. |
 | `agy-codex upgrade --only codex,codex-task --dry-run` | Check npm versions and preview updates. Omit `--dry-run` to apply; use `--yes` to approve npm installs. Desktop and the bundled SDK are reported separately. |
 | `agy-codex uninstall --sync-gemini-cli` | Remove managed routing, including its optional Gemini CLI mirror. Does not uninstall npm packages or delete user-authored rules. |
 
 Setup and upgrade manage the routing block in `~/.gemini/config/AGENTS.md` and install `~/.gemini/config/skills/agy-codex/SKILL.md`. Keep custom rules outside the `agy-codex` markers. Setup strips the managed block from the old `config/rules/codex-delegation-protocol.md` and removes the file only if nothing but whitespace or frontmatter remains. Unmarked rules and custom text are preserved; doctor lists the legacy file only if it remains. Uninstall also removes any remaining legacy managed block and removes the companion skill only if it is an untouched managed copy. Setup and upgrade leave edited or unmanaged companion skills in place with a warning.
 
-Use `--sync-gemini-cli` to mirror the routing block to `~/.gemini/GEMINI.md`. If available, the CodexTask skill is synced separately; `--no-sync-skill` skips only that optional copy, not the agy-codex skill. Uninstall does not touch the CodexTask skill. Use `--no-rules` or `--no-restart-service` to skip those upgrade steps. A service is restarted only after a successful `codex-task` upgrade.
+Setup and upgrade manage the `agy-codex-guard` `PreToolUse` entry in `~/.gemini/config/hooks.json` by default and preserve other entries. Use `--no-hook` to skip or remove the managed entry; uninstall removes that entry too. Doctor reports `managed`, `missing`, or `outdated`. The hook uses no network or subprocesses and allows calls on malformed input, errors, or when Codex is missing. Set `AGY_CODEX_BYPASS_GUARD=1` in the hook environment to bypass it temporarily. It catches recognized execution commands and direct code edits, and stops other local shell calls from the fourth call per turn. Delegation does not count toward the limit; documentation, artifact writes, and `read_file` stay available. This is a workflow circuit breaker, not a shell sandbox.
+
+Use `--sync-gemini-cli` to mirror the routing block to `~/.gemini/GEMINI.md`. If available, the CodexTask skill is synced separately; `--no-sync-skill` skips only that optional copy, not the agy-codex skill. Uninstall does not touch the CodexTask skill. Use `--no-rules` or `--no-restart-service` to skip config refresh or service restart, respectively. A service is restarted only after a successful `codex-task` upgrade.
 
 Run `agy-codex <command> --help` for all options, including custom home, npm registry/prefix, model, and binary overrides.
 

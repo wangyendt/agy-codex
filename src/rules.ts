@@ -14,7 +14,7 @@ export interface RuleOptions {
 }
 interface Span { from: number; to: number }
 interface Change { path: string; action: 'write' | 'remove'; text?: string; mode?: number; migrated?: boolean }
-interface RulePlan { changes: Change[]; warnings: string[] }
+export interface RulePlan { changes: Change[]; warnings: string[] }
 
 export function block(text: string): (Span & { legacyMarkers: boolean }) | undefined {
   // Recognize the previous package's markers so setup replaces the block in place.

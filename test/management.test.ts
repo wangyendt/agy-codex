@@ -39,7 +39,7 @@ test('setup prompts once with [Y/n] for missing packages when interactive', asyn
   assert.deepEqual(f.calls.filter(([first]) => first === 'install'), [['install', '-g', '@openai/codex', 'codex-task', '--prefer-online']]);
   assert.equal(report.ok, true);
   assert.equal(report.commands[0]?.status, 'executed');
-  assert.equal(report.files.length, 2);
+  assert.equal(report.files.length, 3);
 });
 
 test('default yes, negative response, and EOF are handled by the actual prompt reader', async () => {
@@ -83,7 +83,7 @@ test('setup --dry-run previews rule writes and dependency installation without c
   const geminiHome = join(fixture(t), 'unused');
   const f = fake({ interactive: true, answer: true });
   const result = await setup({ geminiHome, dryRun: true, yes: true, syncGeminiCli: true }, f.deps);
-  assert.equal(result.files.length, 3);
+  assert.equal(result.files.length, 4);
   assert.equal(result.commands[0]?.status, 'planned');
   assert.equal(existsSync(geminiHome), false);
   assert.equal(f.questions.length, 0);

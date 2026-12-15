@@ -20,7 +20,7 @@ npm 首次发布前，可克隆仓库并在仓库中依次运行 `npm ci`、`npm
 
 ## 交接任务
 
-构建、打包部署、ADB/设备安装与刷机、远程 SSH/GPU 训练评估与监控、批量排查代码或日志，都从一开始交给 `agy-codex run`。预计要执行至少 4 条 shell 命令、反复重试修复、扫描超过 5 个文件或处理大日志时，交接整个流程，不要逐条委派。不要用 `invoke_subagent(self)` 或 AGY 编码子代理绕过 Codex；AGY 子代理仅用于 `browser` 或轻量文档/网页 `research`。
+第一轮就用 `agy-codex run` 交接任何 ADB/设备操作（拉取、安装、刷机）、SSH/SCP/rsync 或其他远程服务器操作、源码或脚本修改，以及构建、打包、测试、调试循环，即使看起来只需一两条命令。除发起交接外，AGY 的 `run_command` 每轮只做 1–3 次本地只读查询，例如 `git status`、`ls`、`git diff --stat`。文档、计划、Markdown、设计和综合判断仍由 AGY 负责，并用 `read_file` 亲自核对关键证据。不要用 `invoke_subagent(self)` 或 AGY 编码子代理替代 Codex；AGY 子代理只用于 `browser` 或轻量文档/网页 `research`。
 
 排查问题或分析实验时，先让 Codex 收集证据，返回带 `file:line` 的简报、关键指标表或短摘录。AGY 再亲自查看最关键的 2–4 处源码、差异片段或指标表，作出判断后恢复同一 Codex 会话执行下一轮，只传增量要求。详见[保留 AGY 一手判断的流程](skills/agy-codex/SKILL.md#preserve-agy-insight-while-cutting-quota-burn)。
 
@@ -63,13 +63,15 @@ agy-codex run --brief handoff.md --service-tier flex
 | 命令 | 用途 |
 | --- | --- |
 | `agy-codex setup --dry-run --json` | 预览规则文件变更和依赖安装命令。 |
-| `agy-codex doctor --offline --json` | 不访问 npm，检查本地 CLI、Desktop、SDK、认证、规则、技能和代理。 |
+| `agy-codex doctor --offline --json` | 不访问 npm，检查本地 CLI、Desktop、SDK、认证、规则、技能、钩子和代理。 |
 | `agy-codex upgrade --only codex,codex-task --dry-run` | 检查 npm 版本并预览升级。去掉 `--dry-run` 才会执行；`--yes` 同意安装。Desktop 和内置 SDK 单独报告。 |
 | `agy-codex uninstall --sync-gemini-cli` | 删除托管规则及 Gemini CLI 镜像，不卸载 npm 包或删除用户规则。 |
 
 安装和升级会管理 `~/.gemini/config/AGENTS.md` 中的分工块，并安装 `~/.gemini/config/skills/agy-codex/SKILL.md`。自定义规则请写在 `agy-codex` 标记外。安装时会移除旧 `config/rules/codex-delegation-protocol.md` 中的托管块；仅当剩下空白或文件头元数据时才删除该文件。手写规则和自定义内容会保留；`doctor` 仅在旧文件仍存在时报告。卸载时也会清理残留的旧托管块，并仅删除未修改的托管配套技能。安装和升级遇到自定义或非托管的配套技能时会保留并告警。
 
-`--sync-gemini-cli` 可将托管块同步到 `~/.gemini/GEMINI.md`。如果存在 CodexTask 技能则单独同步；`--no-sync-skill` 只跳过该可选技能，不影响 agy-codex 配套技能。卸载不移除 CodexTask 技能。升级时用 `--no-rules` 或 `--no-restart-service` 跳过对应操作。只有成功升级 `codex-task` 后才会重启正在运行的服务。
+默认情况下，安装和升级在 `~/.gemini/config/hooks.json` 中管理 `agy-codex-guard`（`PreToolUse`），保留其他用户配置项。用 `--no-hook` 跳过安装或移除已托管的钩子；`uninstall` 也只移除该钩子项。`doctor` 报告 `managed`、`missing` 或 `outdated`。钩子不联网、不启动子进程；找不到 Codex、输入损坏或发生错误时放行，也可用 `AGY_CODEX_BYPASS_GUARD=1` 临时放行。已识别的执行类命令和直接代码编辑会被拦下，其他本地 shell 调用从同轮第 4 次起拦下；委派命令不计数，文档、产物写入和 `read_file` 不受影响。这是工作流熔断器，不是 shell 安全沙箱。
+
+`--sync-gemini-cli` 可将托管块同步到 `~/.gemini/GEMINI.md`。如果存在 CodexTask 技能则单独同步；`--no-sync-skill` 只跳过该可选技能，不影响 agy-codex 配套技能。卸载不移除 CodexTask 技能。升级时用 `--no-rules` 或 `--no-restart-service` 分别跳过规则/技能/钩子同步或服务重启。只有成功升级 `codex-task` 后才会重启正在运行的服务。
 
 用 `agy-codex <命令> --help` 查看全部参数，包括自定义配置目录、npm registry/prefix、模型和二进制路径。
 

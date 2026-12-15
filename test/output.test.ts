@@ -30,6 +30,7 @@ test('doctor styling preserves column alignment and distinguishes statuses, path
       skill: { path: '/home/skills/agy-codex/SKILL.md', status: 'modified' },
       protocol: { path: '/home/handoff.md', status: 'managed' },
     },
+    hook: { path: '/home/config/hooks.json', key: 'agy-codex-guard', status: 'managed' },
     proxy: { http: 'none', https: 'env', noProxy: 'none' },
     notes: ['Update the Desktop app separately.'],
   };

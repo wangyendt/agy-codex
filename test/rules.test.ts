@@ -17,8 +17,11 @@ test('always-on routing stays compact and separates execution loops from first-h
   const lines = routing.split('\n').length;
   assert.ok(lines >= 22 && lines <= 28, `routing has ${lines} lines`);
   assert.ok(Buffer.byteLength(routing) <= 1600, 'routing exceeds the 1.6 KB budget');
-  assert.match(routing, /Offload execution upfront via `agy-codex run`/);
-  assert.match(routing, /4\+ shell commands.*Delegate the whole loop/);
+  assert.match(routing, /Offload by category on Turn 1 via `agy-codex run`/);
+  assert.match(routing, /ANY `adb`\/device ops.*`ssh`\/`scp`\/`rsync`/);
+  assert.match(routing, /ANY source-code\/script edits or build\/package\/test\/debug loop/);
+  assert.match(routing, /`run_command` for 1–3 local read-only lookups/);
+  assert.match(routing, /`read_file` on core files, key diffs, and metrics tables first-hand/);
   assert.match(routing, /Never use `invoke_subagent\(self\)` or AGY coding subagents/);
   assert.match(routing, /`file:line` pointers[^\n]*\n2\. Read the 2–4 pivotal spots in AGY before deciding/);
   assert.match(routing, /`codex-task image`/);

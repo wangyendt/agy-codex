@@ -177,6 +177,10 @@ async function desktopPaths(exec: Command, env: NodeJS.ProcessEnv): Promise<stri
   const install = await exec(powerShell(env), ['-NoProfile', '-NonInteractive', '-Command',
     "Get-AppxPackage | Where-Object { $_.Name -match '^OpenAI\\.(ChatGPT|Codex)$' } | Select-Object -ExpandProperty InstallLocation"], { env });
   const locations = install.code === 0 ? install.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) : [];
+  return windowsDesktopPaths(env, locations);
+}
+
+function windowsDesktopPaths(env: NodeJS.ProcessEnv, locations: string[] = []) {
   const local = env.LOCALAPPDATA;
   const programFiles = env.ProgramFiles;
   const roots = [
@@ -189,6 +193,16 @@ async function desktopPaths(exec: Command, env: NodeJS.ProcessEnv): Promise<stri
     join(root, 'resources', 'codex-cli', 'codex.exe'), join(root, 'app', 'resources', 'codex-cli', 'codex.exe'),
     join(root, 'codex.exe'),
   ]);
+}
+
+/** Filesystem-only discovery for lifecycle hooks; do not probe versions or query Appx. */
+export function hasCodexExecutable(env = process.env, home = homedir()): boolean {
+  if (findOnPath('codex', env).length) return true;
+  const known = process.platform === 'darwin' ? [macDesktop, join(home, macDesktop.slice(1))]
+    : process.platform === 'linux' ? linuxDesktopPaths(env, home)
+      : process.platform === 'win32' ? windowsDesktopPaths(env) : [];
+  return [...prefixedBins('codex', env.npm_config_prefix ?? env.NPM_CONFIG_PREFIX),
+    ...prefixedBins('codex', join(home, '.local')), ...known].some(executable);
 }
 
 export function selectCodex(standalone?: Binary, desktop?: Binary): Binary | undefined {

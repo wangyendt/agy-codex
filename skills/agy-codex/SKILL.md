@@ -5,11 +5,11 @@ description: Delegate Antigravity engineering, operational loops, and multimodal
 
 # Antigravity → Codex handoffs
 
-Keep architecture, algorithms, product design, planning, experiment analysis and trade-offs, writing, and synthesis in Antigravity (AGY). Use `agy-codex run` for implementation, debugging, refactors, scripts, tests, builds, reviews, and all multi-step execution. For mixed work, write the plan in AGY, delegate using its path, then verify the result.
+Keep architecture, algorithms, product design, planning, experiment analysis and trade-offs, docs, plans, Markdown, and synthesis in Antigravity (AGY). Use `agy-codex run` for implementation, debugging, refactors, scripts, tests, builds, reviews, and all multi-step execution. For mixed work, write the plan in AGY, delegate using its path, then verify the result.
 
 ## Preserve AGY insight while cutting quota burn
 
-**Read the decisive evidence yourself.** Read pivotal core files, key diffs, and metrics tables directly before making critical decisions. Aim for a focused 30K–80K context rather than 200K+ of tool-output noise; a second-hand summary is not a substitute for direct inspection.
+**Read the decisive evidence yourself.** Use `read_file` on pivotal core files, key diffs, and metrics tables before making critical decisions. Aim for a focused 30K–80K context rather than 200K+ of tool-output noise; a second-hand summary is not a substitute for direct inspection.
 
 **Two stages for investigations and experiments:**
 
@@ -18,7 +18,9 @@ Keep architecture, algorithms, product design, planning, experiment analysis and
 
 Resume the Codex thread with only the delta to execute the next iteration; repeat the evidence handoff as needed.
 
-**Offload upfront:** Delegate builds/packaging/deployment, ADB/device installs and flashing, SSH/GPU training/eval orchestration and log watching, multi-round error/fix cycles, and sweeps of large logs or more than five files. If you expect four or more shell commands, delegate the entire execution or evidence-gathering loop, not each command. If scope grows, stop and hand off instead of retrying in AGY.
+**Offload by category on Turn 1:** Use `agy-codex run` immediately for any ADB/device ops (pull, install, flash), SSH/SCP/rsync or remote-server ops (including GPU training/evals), source-code/script edits, or build/package/test/debug loop—even if it looks like 1–2 commands. Apart from initiating delegation, keep AGY’s `run_command` to 1–3 local read-only lookups per turn (`git status`, `ls`, `git diff --stat`). Delegate broad code/log sweeps and retries as a whole.
+
+The optional `agy-codex guard` PreToolUse hook is installed by default; it blocks recognized execution categories, direct code edits, and a fourth non-delegation shell call per turn. It doesn’t block `read_file` or normal docs/artifact writes. If it denies a call, hand off the remaining work and request a pointer-backed evidence brief.
 
 Never substitute `invoke_subagent(self)` or AGY coding subagents for Codex engineering, debugging, or shell loops. Use AGY subagents only for `browser` or lightweight doc/web `research`.
 
