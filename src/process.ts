@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import type { ChildProcessWithoutNullStreams, SpawnOptionsWithoutStdio } from 'node:child_process';
+import type { ChildProcess, ChildProcessWithoutNullStreams, SpawnOptionsWithoutStdio } from 'node:child_process';
 import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, delimiter, dirname, extname, isAbsolute, join, resolve, win32 } from 'node:path';
 
@@ -68,7 +68,29 @@ export function invocation(path: string, args: string[]): Invocation {
 
 export function launch(path: string, args: string[], opts: SpawnOptionsWithoutStdio = {}): ChildProcessWithoutNullStreams {
   const command = invocation(path, args);
-  return spawn(command.file, command.args, { ...opts, shell: false, stdio: 'pipe', windowsHide: true });
+  return spawn(command.file, command.args, {
+    ...opts, shell: false, stdio: 'pipe', windowsHide: true, detached: process.platform !== 'win32',
+  });
+}
+
+export function terminateTree(child: ChildProcess, force = false): void {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === 'win32') {
+    const taskkill = join(process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows', 'System32', 'taskkill.exe');
+    try {
+      const killer = spawn(taskkill, ['/PID', String(child.pid), '/T', '/F'], {
+        shell: false, windowsHide: true, stdio: 'ignore',
+      });
+      killer.on('error', () => { child.kill(); });
+      killer.on('exit', (code) => { if (code !== 0) child.kill(); });
+    } catch {
+      child.kill();
+    }
+  } else {
+    const signal = force ? 'SIGKILL' : 'SIGTERM';
+    try { process.kill(-child.pid, signal); }
+    catch { child.kill(signal); }
+  }
 }
 
 export interface CommandResult {
@@ -89,12 +111,12 @@ export const command: Command = async (path, args, options = {}) => {
       let stderr = '';
       const child = spawn(spec.file, spec.args, {
         env: options.env, stdio: options.inherit ? 'inherit' : ['ignore', 'pipe', 'pipe'],
-        shell: false, windowsHide: true,
+        shell: false, windowsHide: true, detached: process.platform !== 'win32',
       });
       let timedOut = false;
       const timer = setTimeout(() => {
         timedOut = true;
-        child.kill('SIGKILL');
+        terminateTree(child, true);
       }, options.timeout ?? 7000);
       timer.unref();
       child.stdout?.setEncoding('utf8').on('data', (part: string) => {

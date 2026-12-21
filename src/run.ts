@@ -1,10 +1,11 @@
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { mkdir, open } from 'node:fs/promises';
-import { basename, dirname, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { detectProxy, findCodex, probe } from './environment.js';
 import { managedFile, readOptional, writeAtomic } from './fs.js';
-import { launch } from './process.js';
+import { launch, terminateTree } from './process.js';
 
 export const sandboxes = ['read-only', 'workspace-write', 'danger-full-access'] as const;
 export const defaultThreadSource = 'agy-codex';
@@ -33,6 +34,8 @@ export interface RunOpts {
   output?: string;
   eventsLog?: string;
   codexBin?: string;
+  withMcp?: boolean;
+  exitGraceMs?: number;
   json?: boolean;
 }
 
@@ -98,7 +101,27 @@ async function stdinText(): Promise<string> {
 
 type RunMode = 'new' | 'resume' | 'fork' | 'review';
 
-export function codexArgs(options: RunOpts, cwd: string, mode: RunMode, thread: string | undefined, hasPrompt: boolean): string[] {
+export function configuredMcpServers(toml: string): string[] {
+  const names = new Set<string>();
+  for (const line of toml.split(/\r?\n/)) {
+    const key = /^\s*\[\s*mcp_servers\.\s*("(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+)\s*(?:\.[^\]]+)?\]/.exec(line)?.[1];
+    if (key === undefined) continue;
+    if (key.startsWith('"')) {
+      try { names.add(JSON.parse(key) as string); }
+      catch { /* Ignore malformed quoted keys. */ }
+    } else {
+      names.add(key.startsWith("'") ? key.slice(1, -1) : key);
+    }
+  }
+  return [...names];
+}
+
+export function readConfiguredMcpServers(env = process.env, home = homedir()): string[] {
+  const text = readOptional(join(env.CODEX_HOME || join(home, '.codex'), 'config.toml'));
+  return text === undefined ? [] : configuredMcpServers(text);
+}
+
+export function codexArgs(options: RunOpts, cwd: string, mode: RunMode, thread: string | undefined, hasPrompt: boolean, disabledMcps: readonly string[] = []): string[] {
   // Sandbox and --cd are parent-only options for the exec subcommands.
   const args = ['exec', '-C', cwd];
   if (!options.dangerouslyBypassApprovalsAndSandbox) args.push('-s', options.sandbox);
@@ -117,6 +140,11 @@ export function codexArgs(options: RunOpts, cwd: string, mode: RunMode, thread: 
     if (!/^[a-z\d][a-z\d_-]*$/i.test(tier)) throw new Error('--service-tier expects a tier identifier (e.g. priority, default, flex).');
     args.push('-c', 'service_tier=' + JSON.stringify(tier));
   }
+  args.push('-c', 'approval_policy="never"', '-c', 'notify=[]');
+  for (const name of disabledMcps) {
+    const key = /^[A-Za-z0-9_-]+$/.test(name) ? name : JSON.stringify(name);
+    args.push('-c', 'mcp_servers.' + key + '.enabled=false');
+  }
   const threadSource = options.threadSource ?? defaultThreadSource;
   if (threadSource) args.push('--thread-source=' + threadSource);
   for (const image of options.image ?? []) args.push('--image=' + resolve(image));
@@ -131,6 +159,7 @@ export function codexArgs(options: RunOpts, cwd: string, mode: RunMode, thread: 
 interface Events {
   threadId: string | null;
   text: string;
+  completed: boolean;
   failed: boolean;
 }
 
@@ -143,16 +172,33 @@ export function acceptEvent(line: string, events: Events): void {
   } else if (data.type === 'item.completed' && 'item' in data && data.item && typeof data.item === 'object'
     && 'type' in data.item && data.item.type === 'agent_message' && 'text' in data.item && typeof data.item.text === 'string') {
     events.text = data.item.text;
+  } else if (data.type === 'turn.completed') {
+    events.completed = true;
   } else if (data.type === 'turn.failed') {
     events.failed = true;
   }
 }
 
-async function execute(bin: string, args: string[], cwd: string, prompt: string, env: NodeJS.ProcessEnv, events: Events, eventsLog?: string) {
+async function execute(bin: string, args: string[], cwd: string, prompt: string, env: NodeJS.ProcessEnv, events: Events, eventsLog?: string, exitGraceMs = 5000) {
   if (eventsLog) await mkdir(dirname(eventsLog), { recursive: true });
   const log = eventsLog ? await open(eventsLog, 'w', 0o600) : undefined;
+  let graceTimer: NodeJS.Timeout | undefined;
+  let forceTimer: NodeJS.Timeout | undefined;
   try {
     const child = launch(bin, args, { cwd, env });
+    let forcedAfterTurn = false;
+    const watchExit = () => {
+      if (!(events.completed || events.failed) || exitGraceMs === 0 || graceTimer) return;
+      graceTimer = setTimeout(() => {
+        forcedAfterTurn = true;
+        terminateTree(child, false);
+        if (process.platform !== 'win32') {
+          forceTimer = setTimeout(() => terminateTree(child, true), 1000);
+          forceTimer.unref();
+        }
+      }, exitGraceMs);
+      graceTimer.unref();
+    };
     let startError: Error | undefined;
     const finished = new Promise<number>((resolve) => {
       child.on('error', (error) => { startError = error; });
@@ -169,17 +215,33 @@ async function execute(bin: string, args: string[], cwd: string, prompt: string,
         const lines = (tail + decoder.write(chunk as Buffer)).split('\n');
         tail = lines.pop() ?? '';
         for (const line of lines) acceptEvent(line, events);
+        // A terminal event may be flushed without a final newline while Codex is still running.
+        if (tail.trim().endsWith('}')) {
+          try {
+            const data: unknown = JSON.parse(tail);
+            if (data && typeof data === 'object' && 'type' in data
+              && (data.type === 'turn.completed' || data.type === 'turn.failed')) {
+              acceptEvent(tail, events);
+              tail = '';
+            }
+          } catch { /* Wait for the next chunk if this is incomplete JSON. */ }
+        }
+        watchExit();
       }
       acceptEvent(tail + decoder.end(), events);
+      watchExit();
     } catch (error) {
-      child.kill();
+      terminateTree(child, true);
       await finished;
       throw error;
     }
     const code = await finished;
     if (startError) throw startError;
+    if (forcedAfterTurn) return events.failed ? 1 : 0;
     return code === 0 && events.failed ? 1 : code;
   } finally {
+    clearTimeout(graceTimer);
+    clearTimeout(forceTimer);
     await log?.close();
   }
 }
@@ -190,6 +252,9 @@ export async function run(options: RunOpts, positional?: string): Promise<RunRep
     codexVersion: null, exitCode: 1, outputPath: null, text: '',
   };
   try {
+    if (options.exitGraceMs !== undefined && (!Number.isInteger(options.exitGraceMs) || options.exitGraceMs < 0)) {
+      throw new Error('--exit-grace-ms expects a non-negative finite integer.');
+    }
     const cwd = realpathSync(resolve(options.cwd ?? process.cwd()));
     if (!statSync(cwd).isDirectory()) throw new Error('--cwd is not a directory: ' + cwd);
     const output = abs(options.output);
@@ -214,8 +279,9 @@ export async function run(options: RunOpts, positional?: string): Promise<RunRep
     const prompt = [brief, positional, piped].filter((part) => part?.trim()).join('\n\n');
     if (!prompt && (mode === 'new' || mode === 'resume')) throw new Error('Supply a prompt, --brief file, or piped stdin.');
     if (prompt && reviewTargets) throw new Error('Codex review accepts a review target or a custom prompt, not both.');
-    const args = codexArgs(options, cwd, mode, thread, Boolean(prompt));
     const { env } = await detectProxy();
+    const disabledMcps = options.withMcp ? [] : readConfiguredMcpServers(env);
+    const args = codexArgs(options, cwd, mode, thread, Boolean(prompt), disabledMcps);
     const bin = override ? await probe(override, undefined, env) : (await findCodex({}, undefined, env)).selected;
     if (!bin) throw new Error('No usable Codex binary found. Run agy-codex doctor or agy-codex setup.');
     report.codexBin = bin.path;
@@ -224,8 +290,8 @@ export async function run(options: RunOpts, positional?: string): Promise<RunRep
     checkDistinct([output, stateFile, eventsLog], [bin.path]);
     report.resumed = mode === 'resume';
     report.outputPath = output ?? null;
-    const events: Events = { threadId: mode === 'resume' ? thread ?? null : null, text: '', failed: false };
-    report.exitCode = await execute(bin.path, args, cwd, prompt, env, events, eventsLog);
+    const events: Events = { threadId: mode === 'resume' ? thread ?? null : null, text: '', completed: false, failed: false };
+    report.exitCode = await execute(bin.path, args, cwd, prompt, env, events, eventsLog, options.exitGraceMs);
     report.threadId = events.threadId;
     report.text = events.text;
     if (output && (events.text || report.exitCode === 0)) writeAtomic(output, events.text, managedFile(output)?.mode);

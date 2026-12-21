@@ -5,9 +5,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { manifest } from '../src/package.js';
+import { command } from '../src/process.js';
 import { end, paths, start } from '../src/rules.js';
 import type { RunReport } from '../src/run.js';
-import { codexArgs } from '../src/run.js';
+import { codexArgs, configuredMcpServers, readConfiguredMcpServers } from '../src/run.js';
 import { fixture, put } from './fixture.js';
 
 const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
@@ -125,6 +126,8 @@ test('CLI --no-install-deps overrides both opt-in aliases regardless of order', 
   const npm = put(join(root, 'npm-cli.js'), 'throw new Error("must not run npm")');
   const env: NodeJS.ProcessEnv = { ...process.env, npm_execpath: npm };
   for (const name of Object.keys(env)) if (name.toUpperCase() === 'PATH') delete env[name];
+  // Windows may inherit PATH when it is omitted; use an explicit empty search directory.
+  env.PATH = root;
   const setup = invoke(['setup', '--gemini-home', root, '--no-install-deps', '--yes', '--install-deps', '--json'], '', env);
   assert.equal(setup.status, 0, setup.stderr + setup.stdout);
   assert.equal(JSON.parse(setup.stdout).commands[0].status, 'skipped');
@@ -213,6 +216,124 @@ test('speed overrides are passed for all Codex execution modes', (t) => {
     const args = codexArgs({ ...base, fast: false }, root, mode, thread, true);
     assert.deepEqual(args.slice(args.indexOf('-c'), args.indexOf('-c') + 2), ['-c', 'service_tier="default"']);
     assert.throws(() => codexArgs({ ...base, fast: false, serviceTier: 'flex' }, root, mode, thread, true), /cannot be combined/);
+  }
+});
+
+test('configuredMcpServers extracts unique top-level bare and quoted server names', () => {
+  assert.deepEqual(configuredMcpServers([
+    '# [mcp_servers.commented]',
+    '  # [mcp_servers.also_commented]',
+    '[mcp_servers]',
+    '[mcp_servers.node_repl]',
+    '[mcp_servers.node_repl.env]',
+    '  [ mcp_servers.playwright.tools.browser_click ] # nested table',
+    '[mcp_servers.playwright]',
+    '[mcp_servers."my.server"]',
+    "[mcp_servers.'my.server'.env]",
+    "[mcp_servers.'other.server']",
+    '[mcp_servers."with space".env]',
+    '[unrelated.mcp_servers.ignored]',
+  ].join('\r\n')), ['node_repl', 'playwright', 'my.server', 'other.server', 'with space']);
+  assert.deepEqual(configuredMcpServers(''), []);
+});
+
+test('readConfiguredMcpServers resolves CODEX_HOME or the default home and tolerates missing config', (t) => {
+  const home = fixture(t);
+  const custom = join(home, 'custom');
+  assert.deepEqual(readConfiguredMcpServers({}, home), []);
+  put(join(home, '.codex', 'config.toml'), '[mcp_servers.default]\n');
+  put(join(custom, 'config.toml'), '[mcp_servers.custom]\n');
+  assert.deepEqual(readConfiguredMcpServers({ CODEX_HOME: '' }, home), ['default']);
+  assert.deepEqual(readConfiguredMcpServers({ CODEX_HOME: custom }, home), ['custom']);
+});
+
+test('run isolates configured MCP servers by default and --with-mcp opts out', (t) => {
+  const root = fixture(t);
+  const config = '[mcp_servers.node_repl]\n[mcp_servers.node_repl.env]\n[mcp_servers."my.server"]\n';
+  const file = put(join(root, 'config.toml'), config);
+  const env = { ...process.env, CODEX_HOME: root };
+  const args = ['run', '--cwd', root, '--codex-bin', mock, '--model', 'example', '--reasoning', 'high', '--fast', '--json'];
+  for (const withMcp of [false, true]) {
+    const result = invoke([...args, ...(withMcp ? ['--with-mcp'] : []), 'prompt'], '', env);
+    assert.equal(result.status, 0, result.stderr);
+    const { argv } = JSON.parse(JSON.parse(result.stdout).text) as { argv: string[] };
+    const expected = [
+      '--model=example', '-c', 'model_reasoning_effort="high"', '-c', 'service_tier="priority"',
+      '-c', 'approval_policy="never"', '-c', 'notify=[]',
+      ...(withMcp ? [] : ['-c', 'mcp_servers.node_repl.enabled=false', '-c', 'mcp_servers."my.server".enabled=false']),
+    ];
+    assert.deepEqual(argv.slice(argv.indexOf('--model=example'), argv.indexOf('--thread-source=agy-codex')), expected);
+    assert.equal(readFileSync(file, 'utf8'), config);
+  }
+});
+
+test('run terminates a hung Codex tree after a completed turn without a trailing newline', (t) => {
+  const root = fixture(t);
+  const state = join(root, 'state.json');
+  const output = join(root, 'final.md');
+  const eventsLog = join(root, 'events.jsonl');
+  const started = Date.now();
+  const result = invoke(['run', '--cwd', root, '--codex-bin', mock, '--thread-state', state,
+    '-o', output, '--events-log', eventsLog, '--exit-grace-ms', '200', '--json', 'prompt'], '',
+  { ...process.env, CODEX_HOME: root, MOCK_HANG_AFTER_TURN: 'true', MOCK_SPAWN_SUBCHILD: 'true' });
+  assert.ok(Date.now() - started < 5000, 'run should exit within 5 seconds');
+  assert.equal(result.status, 0, result.stderr);
+  const report = JSON.parse(result.stdout) as RunReport;
+  assert.equal(report.ok, true);
+  assert.equal(report.status, 'completed');
+  assert.equal(report.exitCode, 0);
+  assert.equal(report.threadId, 'thread-mock');
+  assert.equal(readFileSync(output, 'utf8'), report.text);
+  assert.ok(readFileSync(eventsLog, 'utf8').endsWith('{"type":"turn.completed"}'));
+  assert.deepEqual(JSON.parse(readFileSync(state, 'utf8')), { [realpathSync(root)]: 'thread-mock' });
+});
+
+test('run terminates hung Codex after a failed turn without updating thread-state', (t) => {
+  const root = fixture(t);
+  const original = JSON.stringify({ [realpathSync(root)]: 'do-not-change' });
+  const state = put(join(root, 'state.json'), original);
+  const started = Date.now();
+  const result = invoke(['run', '--cwd', root, '--codex-bin', mock, '--thread-state', state,
+    '--new', '--exit-grace-ms', '200', '--json', 'prompt'], '',
+  { ...process.env, CODEX_HOME: root, MOCK_HANG_AFTER_TURN: 'true', MOCK_FAIL: 'true' });
+  assert.ok(Date.now() - started < 5000, 'run should exit within 5 seconds');
+  assert.equal(result.status, 1, result.stderr);
+  const report = JSON.parse(result.stdout) as RunReport;
+  assert.equal(report.ok, false);
+  assert.equal(report.status, 'failed');
+  assert.equal(report.exitCode, 1);
+  assert.equal(readFileSync(state, 'utf8'), original);
+});
+
+test('command timeout terminates a process tree holding its streams open', async () => {
+  const started = Date.now();
+  const result = await command(mock, ['exec'], {
+    timeout: 1000,
+    env: { ...process.env, MOCK_HANG_AFTER_TURN: 'true', MOCK_SPAWN_SUBCHILD: 'true' },
+  });
+  assert.ok(Date.now() - started < 5000, 'command should exit within 5 seconds');
+  assert.equal(result.code, 124, result.stderr);
+  assert.match(result.stdout, /"type":"turn.completed"/);
+});
+
+test('run rejects invalid exit grace periods before launching Codex in text and JSON modes', (t) => {
+  const root = fixture(t);
+  const args = ['run', '--cwd', root, '--codex-bin', join(root, 'not-codex')];
+  for (const value of ['-1', 'abc', '1.5', 'Infinity']) {
+    for (const json of [false, true]) {
+      const result = invoke([...args, ...(json ? ['--json'] : []), '--exit-grace-ms', value, 'prompt']);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /--exit-grace-ms expects a non-negative finite integer/);
+      assert.doesNotMatch(result.stderr, /version of|No usable Codex/);
+      if (json) {
+        const report = JSON.parse(result.stdout) as RunReport;
+        assert.equal(report.ok, false);
+        assert.equal(report.codexBin, null);
+        assert.equal(report.exitCode, 1);
+      } else {
+        assert.equal(result.stdout, '');
+      }
+    }
   }
 });
 

@@ -116,6 +116,8 @@ cli.command('run').description('Run Codex non-interactively and capture the fina
   .option('-o, --output <file>', 'write the final agent message to a UTF-8 file')
   .option('--events-log <file>', 'save raw Codex JSONL events')
   .option('--codex-bin <path>', 'override the newest automatically selected Codex binary')
+  .option('--with-mcp', 'keep configured Codex MCP servers enabled during exec')
+  .option('--exit-grace-ms <ms>', 'grace period in ms after turn completion before terminating a hung Codex process', (v) => Number(v))
   .option('--json', 'write only a compact JSON summary to stdout')
   .action(async (prompt: string | undefined, options: RunOpts) => {
     const result = await run(options, prompt);
