@@ -91,11 +91,35 @@ function checkDistinct(outputs: Array<string | undefined>, inputs: Array<string 
   for (const path of outputs) if (path) managedFile(path);
 }
 
-async function stdinText(): Promise<string> {
-  if (process.stdin.isTTY) return '';
-  process.stdin.setEncoding('utf8');
+async function stdinText(hasExplicitInput: boolean): Promise<string> {
+  const { stdin } = process;
+  if (stdin.isTTY || stdin.readableEnded || stdin.destroyed) return '';
+  stdin.setEncoding('utf8');
   let input = '';
-  for await (const chunk of process.stdin) input += chunk;
+  if (hasExplicitInput) {
+    // Only the first chunk has a deadline. Once input starts, preserve it through EOF.
+    input = await new Promise<string>((resolve, reject) => {
+      const cleanup = () => {
+        clearTimeout(idle);
+        stdin.off('data', onData).off('end', onEnd).off('close', onEnd).off('error', onError);
+      };
+      const onData = (chunk: string) => {
+        stdin.pause();
+        cleanup();
+        resolve(chunk);
+      };
+      const onEnd = () => { cleanup(); resolve(''); };
+      const onError = (error: Error) => { cleanup(); reject(error); };
+      const idle = setTimeout(() => {
+        stdin.pause();
+        if ('unref' in stdin && typeof stdin.unref === 'function') stdin.unref();
+        onEnd();
+      }, 150);
+      stdin.once('end', onEnd).once('close', onEnd).once('error', onError).once('data', onData);
+    });
+    if (!input) return '';
+  }
+  for await (const chunk of stdin) input += chunk;
   return input;
 }
 
@@ -184,26 +208,51 @@ async function execute(bin: string, args: string[], cwd: string, prompt: string,
   const log = eventsLog ? await open(eventsLog, 'w', 0o600) : undefined;
   let graceTimer: NodeJS.Timeout | undefined;
   let forceTimer: NodeJS.Timeout | undefined;
+  let drainTimer: NodeJS.Timeout | undefined;
   try {
     const child = launch(bin, args, { cwd, env });
+    const exitDrainMs = exitGraceMs > 0 ? Math.min(exitGraceMs, 500) : 500;
+    let exited = false;
+    let detachedByExit = false;
+    let startError: Error | undefined;
     let forcedAfterTurn = false;
+    let finish!: (code: number) => void;
+    const finished = new Promise<number>((resolve) => { finish = resolve; });
+    const status = (code: number | null, signal: NodeJS.Signals | null) =>
+      code ?? (signal === 'SIGINT' ? 130 : signal === 'SIGTERM' ? 143 : 1);
+    const detach = (code: number) => {
+      // A daemon may still own the other ends. Release only our handles.
+      detachedByExit = true;
+      child.stderr.unpipe(process.stderr);
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.stdin.destroy();
+      child.unref();
+      finish(code);
+    };
+    child.on('error', (error) => { startError = error; });
+    child.on('exit', (code, signal) => {
+      exited = true;
+      clearTimeout(graceTimer);
+      clearTimeout(forceTimer);
+      const exitResult = status(code, signal);
+      if (!detachedByExit) drainTimer = setTimeout(() => detach(exitResult), exitDrainMs).unref();
+    });
+    child.on('close', (code, signal) => {
+      clearTimeout(drainTimer);
+      finish(status(code, signal));
+    });
     const watchExit = () => {
-      if (!(events.completed || events.failed) || exitGraceMs === 0 || graceTimer) return;
+      if (exited || !(events.completed || events.failed) || exitGraceMs === 0 || graceTimer) return;
       graceTimer = setTimeout(() => {
         forcedAfterTurn = true;
         terminateTree(child, false);
-        if (process.platform !== 'win32') {
-          forceTimer = setTimeout(() => terminateTree(child, true), 1000);
-          forceTimer.unref();
-        }
-      }, exitGraceMs);
-      graceTimer.unref();
+        forceTimer = setTimeout(() => {
+          if (process.platform !== 'win32') terminateTree(child, true);
+          detach(1);
+        }, 1000).unref();
+      }, exitGraceMs).unref();
     };
-    let startError: Error | undefined;
-    const finished = new Promise<number>((resolve) => {
-      child.on('error', (error) => { startError = error; });
-      child.on('close', (code, signal) => resolve(code ?? (signal === 'SIGINT' ? 130 : signal === 'SIGTERM' ? 143 : 1)));
-    });
     child.stderr.pipe(process.stderr, { end: false });
     child.stdin.on('error', () => { /* An early Codex exit is reported by the process status. */ });
     child.stdin.end(prompt);
@@ -228,13 +277,16 @@ async function execute(bin: string, args: string[], cwd: string, prompt: string,
         }
         watchExit();
       }
-      acceptEvent(tail + decoder.end(), events);
-      watchExit();
     } catch (error) {
-      terminateTree(child, true);
-      await finished;
-      throw error;
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (!detachedByExit || (code !== 'ERR_STREAM_PREMATURE_CLOSE' && code !== 'ABORT_ERR')) {
+        terminateTree(child, true);
+        await finished;
+        throw error;
+      }
     }
+    acceptEvent(tail + decoder.end(), events);
+    watchExit();
     const code = await finished;
     if (startError) throw startError;
     if (forcedAfterTurn) return events.failed ? 1 : 0;
@@ -242,6 +294,7 @@ async function execute(bin: string, args: string[], cwd: string, prompt: string,
   } finally {
     clearTimeout(graceTimer);
     clearTimeout(forceTimer);
+    clearTimeout(drainTimer);
     await log?.close();
   }
 }
@@ -275,7 +328,7 @@ export async function run(options: RunOpts, positional?: string): Promise<RunRep
     const mode = options.review ? 'review' : options.fork ? 'fork' : thread ? 'resume' : 'new';
     const brief = briefFile ? readOptional(briefFile) : undefined;
     if (briefFile && brief === undefined) throw new Error('Brief not found: ' + briefFile);
-    const piped = await stdinText();
+    const piped = await stdinText(brief !== undefined || Boolean(positional?.trim()) || reviewTargets > 0);
     const prompt = [brief, positional, piped].filter((part) => part?.trim()).join('\n\n');
     if (!prompt && (mode === 'new' || mode === 'resume')) throw new Error('Supply a prompt, --brief file, or piped stdin.');
     if (prompt && reviewTargets) throw new Error('Codex review accepts a review target or a custom prompt, not both.');

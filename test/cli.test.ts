@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -264,6 +265,79 @@ test('run isolates configured MCP servers by default and --with-mcp opts out', (
     ];
     assert.deepEqual(argv.slice(argv.indexOf('--model=example'), argv.indexOf('--thread-source=agy-codex')), expected);
     assert.equal(readFileSync(file, 'utf8'), config);
+  }
+});
+
+test('run accepts explicit input without waiting for EOF on a silent stdin pipe', async (t) => {
+  const root = fixture(t);
+  const brief = put(join(root, 'brief.md'), 'from file');
+  for (const [flags, expected] of [
+    [['--brief', brief], 'from file'],
+    [['positional'], 'positional'],
+    [['--review', '--uncommitted'], ''],
+  ] as const) {
+    const started = Date.now();
+    const child = spawn(process.execPath, ['--import', 'tsx', cli, 'run', '--cwd', root,
+      '--codex-bin', mock, '--json', ...flags], {
+      stdio: ['pipe', 'pipe', 'pipe'], timeout: 5000, env: { ...process.env, CODEX_HOME: root },
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
+    child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
+    // Deliberately leave child.stdin open, as a non-interactive runner might.
+    const [code] = await once(child, 'close');
+    assert.ok(Date.now() - started < 5000, flags.join(' ') + ' waited for stdin');
+    assert.equal(code, 0, stderr);
+    const report = JSON.parse(stdout) as RunReport;
+    assert.equal(report.ok, true);
+    assert.equal(JSON.parse(report.text).stdin, expected);
+  }
+});
+
+function detachedEnv(root: string) {
+  const pidFile = join(root, 'daemon.pid');
+  return { ...process.env, CODEX_HOME: root, MOCK_DETACHED_PID_FILE: pidFile };
+}
+
+function stopDaemon(pidFile: string) {
+  const pid = Number(readFileSync(pidFile, 'utf8'));
+  assert.ok(Number.isInteger(pid) && pid > 0);
+  process.kill(pid);
+}
+
+test('run saves output and thread state after Codex exits with inherited pipes still open', (t) => {
+  const root = fixture(t);
+  const env = detachedEnv(root);
+  const state = join(root, 'state.json');
+  const output = join(root, 'final.md');
+  const started = Date.now();
+  try {
+    const result = invoke(['run', '--cwd', root, '--codex-bin', mock, '--thread-state', state,
+      '-o', output, '--json', 'prompt'], '', env);
+    assert.ok(Date.now() - started < 3000, 'run should not wait for the daemon');
+    assert.equal(result.status, 0, result.stderr);
+    const report = JSON.parse(result.stdout) as RunReport;
+    assert.equal(report.ok, true);
+    assert.equal(report.exitCode, 0);
+    assert.equal(JSON.parse(report.text).stdin, 'prompt');
+    assert.equal(readFileSync(output, 'utf8'), report.text);
+    assert.deepEqual(JSON.parse(readFileSync(state, 'utf8')), { [realpathSync(root)]: 'thread-mock' });
+  } finally {
+    stopDaemon(env.MOCK_DETACHED_PID_FILE);
+  }
+});
+
+test('command preserves stdout and exit code when a detached descendant holds the pipes', async (t) => {
+  const env = detachedEnv(fixture(t));
+  const started = Date.now();
+  try {
+    const result = await command(mock, ['exec'], { env });
+    assert.ok(Date.now() - started < 2000, 'command should not wait for the daemon');
+    assert.equal(result.code, 0, result.stderr);
+    assert.ok(result.stdout.endsWith('{"type":"turn.completed"}'));
+  } finally {
+    stopDaemon(env.MOCK_DETACHED_PID_FILE);
   }
 });
 

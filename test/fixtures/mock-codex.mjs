@@ -1,5 +1,7 @@
 import process from 'node:process';
 import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { setTimeout } from 'node:timers';
 
 const argv = process.argv.slice(2);
@@ -20,6 +22,13 @@ if (argv[0] === '--version') {
     spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], {
       stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true,
     });
+  }
+  if (process.env.MOCK_DETACHED_PID_FILE) {
+    const daemon = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 5000)'], {
+      cwd: tmpdir(), detached: true, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true,
+    });
+    daemon.unref();
+    writeFileSync(process.env.MOCK_DETACHED_PID_FILE, String(daemon.pid));
   }
   if (process.env.MOCK_FAIL === 'true') {
     event({ type: 'turn.failed' });

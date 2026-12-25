@@ -83,6 +83,7 @@ export function terminateTree(child: ChildProcess, force = false): void {
       });
       killer.on('error', () => { child.kill(); });
       killer.on('exit', (code) => { if (code !== 0) child.kill(); });
+      killer.unref();
     } catch {
       child.kill();
     }
@@ -114,9 +115,24 @@ export const command: Command = async (path, args, options = {}) => {
         shell: false, windowsHide: true, detached: process.platform !== 'win32',
       });
       let timedOut = false;
+      let settled = false;
+      let drainTimer: NodeJS.Timeout | undefined;
+      let fallbackTimer: NodeJS.Timeout | undefined;
+      const finish = (code: number) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        clearTimeout(drainTimer);
+        clearTimeout(fallbackTimer);
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        child.unref();
+        resolve({ code: timedOut ? 124 : code, stdout, stderr });
+      };
       const timer = setTimeout(() => {
         timedOut = true;
         terminateTree(child, true);
+        fallbackTimer = setTimeout(() => finish(124), 500).unref();
       }, options.timeout ?? 7000);
       timer.unref();
       child.stdout?.setEncoding('utf8').on('data', (part: string) => {
@@ -126,13 +142,14 @@ export const command: Command = async (path, args, options = {}) => {
         if (stderr.length < 128 * 1024) stderr += part;
       });
       child.on('error', (error) => {
-        clearTimeout(timer);
-        resolve({ code: 1, stdout, stderr: error.message });
+        stderr = error.message;
+        finish(1);
       });
-      child.on('close', (code) => {
-        clearTimeout(timer);
-        resolve({ code: timedOut ? 124 : code ?? 1, stdout, stderr });
+      child.on('exit', (code) => {
+        // Descendants may keep the pipes open after the command has exited.
+        if (!settled) drainTimer = setTimeout(() => finish(code ?? 1), 250).unref();
       });
+      child.on('close', (code) => finish(code ?? 1));
     });
   } catch (error) {
     return { code: 1, stdout: '', stderr: String(error) };
